@@ -1,0 +1,2303 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  Fedora + RTX 5080: автоматическая установка рабочего окружения
+#
+#   1. RPM Fusion (free + nonfree)
+#   2. Драйвер NVIDIA через akmods (+ CUDA-библиотеки, suspend/resume)
+#      https://rpmfusion.org/Howto/NVIDIA#Akmods
+#   3. nvidia-power-limit.service — лимит мощности (250 Вт), сразу и при каждой загрузке
+#   4. ComfyUI в папке «Документы» (venv, PyTorch cu130, ComfyUI-Manager)
+#   5. ▶ Запуск ComfyUI локально — Manager со всеми правами (Git URL, pip)
+#   6. ▶ Запуск ComfyUI для локальной сети (порт 8188) — Manager без Git URL и pip
+#   7. llama.cpp, собранный под CUDA (sm_120), с откатом на Vulkan
+#   8. LM Studio (AppImage + ярлык в меню)
+#   9. Ollama (опционально)
+#  10. Мониторинг: VictoriaMetrics + Grafana (monitoring/setup-monitoring.sh)
+#  11. Swap-файл: создать / изменить размер (размер спрашивается)
+#  12. Swap: удалить (файл, zram или раздел — на выбор из списка)
+#  13. Установка .deb-пакета: выбор файла, установка в Ubuntu-контейнер (distrobox) или через alien
+#  14. Cut Movie: проверить, каких пакетов не хватает (ничего не устанавливает)
+#  15. Cut Movie: установить (github.com/obotkov/drone_cut_mov → ~/Documents/cut_movie)
+#  16. Cut Movie: установить все нужные пакеты, включая нейросети (CLIP, YOLO, Ollama + VLM)
+#  17. Cut Movie: проверить обновления на GitHub
+#  18. Cut Movie: установить обновления
+#  19. ▶ Запуск Cut Movie: ссылки для этого компьютера и для других устройств в сети;
+#      порт 8000, а если занят — следующий свободный
+#  20. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
+#  21. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
+#  22. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#
+#  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
+#      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
+#  или вручную:
+#      git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
+#      ~/rtx_fedora/fedora-rtx5080-setup.sh
+#
+#  Запуск (от обычного пользователя, НЕ от root):
+#      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
+#      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
+#      ./fedora-rtx5080-setup.sh 23           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
+#      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
+#      ./fedora-rtx5080-setup.sh 18 19        — обновить Cut Movie и запустить
+#      ./fedora-rtx5080-setup.sh 22           — обновить сам скрипт
+#
+#  Настройки можно переопределить переменными окружения, например:
+#      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 11
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 23 меню).
+#
+#  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
+#  или обновляются.
+# =============================================================================
+set -Eeuo pipefail
+
+# ----------------------------- Настройки ------------------------------------
+POWER_LIMIT_W="${POWER_LIMIT_W:-250}"         # Вт; у RTX 5080 стоковый TDP 360 Вт
+PYTORCH_CUDA="${PYTORCH_CUDA:-cu130}"          # индекс колёс PyTorch (Blackwell требует cu128+)
+COMFY_PYTHON="${COMFY_PYTHON:-python3.13}"     # ComfyUI рекомендует 3.13
+LLAMA_BACKEND="${LLAMA_BACKEND:-cuda}"         # cuda | vulkan
+CUDA_ARCH="${CUDA_ARCH:-120}"                  # RTX 50xx (Blackwell) = sm_120
+
+INSTALL_RPMFUSION="${INSTALL_RPMFUSION:-1}"
+INSTALL_NVIDIA="${INSTALL_NVIDIA:-1}"
+INSTALL_POWER_LIMIT="${INSTALL_POWER_LIMIT:-1}"
+INSTALL_COMFYUI="${INSTALL_COMFYUI:-1}"
+INSTALL_LLAMA="${INSTALL_LLAMA:-1}"
+INSTALL_LMSTUDIO="${INSTALL_LMSTUDIO:-1}"
+INSTALL_OLLAMA="${INSTALL_OLLAMA:-0}"          # опционально: Ollama (официальный install.sh)
+INSTALL_MONITORING="${INSTALL_MONITORING:-0}"  # опционально: VictoriaMetrics + Grafana
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+COMFY_PORT="${COMFY_PORT:-8188}"
+COMFY_LISTEN="${COMFY_LISTEN:-0.0.0.0}"        # пункт 6: 0.0.0.0 — доступен из локальной сети
+COMFY_URL="http://127.0.0.1:${COMFY_PORT}"
+SWAP_FILE="${SWAP_FILE:-/swap/swapfile}"       # на btrfs /swap — отдельный подтом
+SWAP_SIZE_GB="${SWAP_SIZE_GB:-}"               # пусто — спросить в процессе
+DEB_BOX="${DEB_BOX:-ubuntu}"                   # контейнер distrobox для .deb-пакетов
+DEB_IMAGE="${DEB_IMAGE:-docker.io/library/ubuntu:24.04}"
+CUTMOVIE_REPO="${CUTMOVIE_REPO:-https://github.com/obotkov/drone_cut_mov.git}"
+CUTMOVIE_PORT="${CUTMOVIE_PORT:-8000}"         # если занят — Cut Movie возьмёт следующий свободный
+CUTMOVIE_PYTHON="${CUTMOVIE_PYTHON:-python3.13}"
+CUTMOVIE_VLM_MODEL="${CUTMOVIE_VLM_MODEL:-qwen2.5vl:7b}"  # vision-модель Ollama для анализа Cut Movie (~6 ГБ)
+SCRIPT_REPO="${SCRIPT_REPO:-https://github.com/obotkov/rtx_fedora.git}"   # откуда обновляется этот скрипт
+SCRIPT_HOME="${SCRIPT_HOME:-$HOME/rtx_fedora}"   # куда скачать, если скрипт скопирован файлом
+# Порты программ этого установщика — Cut Movie их не занимает:
+# LM Studio 1234, Grafana 3000, llama-server 8080, ComfyUI 8188,
+# VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090
+CUTMOVIE_RESERVED_PORTS="1234 3000 8080 8090 8188 8428 9100 9835 11434"
+STRATA_REPO="${STRATA_REPO:-https://github.com/architectds/Strata.git}"
+STRATA_PORT="${STRATA_PORT:-8090}"             # у Strata по умолчанию 8080 — он занят llama-server
+STRATA_BUILD="${STRATA_BUILD:-0}"              # 1 — собрать движок форка из исходников (нужен CUDA Toolkit)
+STRATA_API_KEY="${STRATA_API_KEY:-}"           # ключ для доступа из сети (пусто — без ключа)
+STRATA_MIN_FREE_GB="${STRATA_MIN_FREE_GB:-90}" # модели занимают 70–120 ГБ
+
+LOG_FILE="${LOG_FILE:-$HOME/fedora-rtx5080-setup.log}"
+# ----------------------------------------------------------------------------
+
+# --- Вывод -------------------------------------------------------------------
+c_reset=$'\e[0m'; c_blue=$'\e[1;34m'; c_green=$'\e[1;32m'; c_yellow=$'\e[1;33m'; c_red=$'\e[1;31m'
+step() { echo; echo "${c_blue}==> $*${c_reset}"; }
+ok()   { echo "${c_green}  ✔ $*${c_reset}"; }
+warn() { echo "${c_yellow}  ! $*${c_reset}"; }
+die()  { echo "${c_red}  ✘ $*${c_reset}" >&2; exit 1; }
+
+set_err_trap() {
+    trap 'echo "${c_red}Ошибка в строке $LINENO: $BASH_COMMAND${c_reset}" >&2; echo "Лог: $LOG_FILE" >&2' ERR
+}
+set_err_trap
+
+NOTES=()          # то, что нужно сказать пользователю в конце
+NEED_REBOOT=0
+
+# --- Предварительные проверки (без sudo) --------------------------------------
+detect_env() {
+    [[ $EUID -ne 0 ]] || die "Запускайте от обычного пользователя (sudo скрипт вызовет сам)."
+    [[ -r /etc/fedora-release ]] || die "Это не Fedora."
+    command -v dnf >/dev/null || die "dnf не найден."
+
+    FEDORA_VER="$(rpm -E %fedora)"
+    ARCH="$(uname -m)"
+    [[ $ARCH == x86_64 ]] || die "Поддерживается только x86_64 (обнаружено: $ARCH)."
+
+    # Папка «Документы» с учётом локали (может быть ~/Документы)
+    DOCS_DIR="$(xdg-user-dir DOCUMENTS 2>/dev/null || true)"
+    if [[ -z $DOCS_DIR || $DOCS_DIR == "$HOME" ]]; then
+        DOCS_DIR="$HOME/Documents"
+    fi
+    CUTMOVIE_DIR="${CUTMOVIE_DIR:-$DOCS_DIR/cut_movie}"
+    STRATA_DIR="${STRATA_DIR:-$DOCS_DIR/Strata}"
+}
+
+# --- sudo и общие настройки перед установкой -----------------------------------
+preflight() {   # preflight [1|0] — 0: выбранным пунктам sudo не нужен
+    mkdir -p "$DOCS_DIR" "$HOME/.local/bin" "$HOME/.local/share/applications"
+    echo "Fedora $FEDORA_VER ($ARCH), пользователь: $USER"
+    echo "Документы: $DOCS_DIR"
+    echo "Лог: $LOG_FILE"
+    [[ ${1:-1} == 1 ]] || return 0
+
+    # sudo один раз и держим его «тёплым», пока работает скрипт
+    sudo -v
+    while true; do sudo -n true; sleep 50; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
+    SUDO_KEEPALIVE_PID=$!
+    trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
+
+    # Ускоряем dnf
+    if ! grep -q '^max_parallel_downloads' /etc/dnf/dnf.conf; then
+        echo 'max_parallel_downloads=10' | sudo tee -a /etc/dnf/dnf.conf >/dev/null
+    fi
+}
+
+# --- 1. RPM Fusion ------------------------------------------------------------
+install_rpmfusion() {
+    step "RPM Fusion"
+    if rpm -q rpmfusion-free-release rpmfusion-nonfree-release >/dev/null 2>&1; then
+        ok "уже установлен"
+    else
+        sudo dnf install -y \
+            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VER}.noarch.rpm" \
+            "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
+        ok "репозитории добавлены"
+    fi
+    # AppStream-метаданные (чтобы пакеты RPM Fusion были видны в GNOME Software)
+    sudo dnf install -y rpmfusion-\*-appstream-data >/dev/null 2>&1 || true
+
+    step "Обновление системы (может занять время)"
+    sudo dnf upgrade --refresh -y
+    ok "система обновлена"
+
+    sudo dnf install -y git curl wget tar unzip which pciutils
+}
+
+# --- 2. Драйвер NVIDIA (akmods) ----------------------------------------------
+latest_kernel() {
+    rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -n1
+}
+
+setup_secure_boot_key() {
+    # https://rpmfusion.org/Howto/Secure%20Boot
+    if ! command -v mokutil >/dev/null; then
+        sudo dnf install -y mokutil
+    fi
+    if ! mokutil --sb-state 2>/dev/null | grep -qi 'SecureBoot enabled'; then
+        ok "Secure Boot выключен — подпись модуля не нужна"
+        return
+    fi
+
+    warn "Secure Boot включён — модуль NVIDIA нужно подписать своим ключом"
+    sudo dnf install -y kmodtool akmods mokutil openssl
+    sudo kmodgenca -a
+
+    if mokutil --test-key /etc/pki/akmods/certs/public_key.der 2>&1 | grep -qi 'already enrolled'; then
+        ok "ключ akmods уже зарегистрирован в MOK"
+        return
+    fi
+
+    echo
+    echo "  Сейчас mokutil попросит придумать ОДНОРАЗОВЫЙ пароль (дважды)."
+    echo "  После перезагрузки появится синий экран MOK Manager:"
+    echo "    Enroll MOK → Continue → Yes → ввести этот пароль → Reboot"
+    echo
+    sudo mokutil --import /etc/pki/akmods/certs/public_key.der
+    NOTES+=("Secure Boot: при перезагрузке выберите «Enroll MOK» и введите пароль, заданный в mokutil. Без этого драйвер NVIDIA не загрузится.")
+}
+
+install_nvidia() {
+    step "Драйвер NVIDIA (akmod-nvidia)"
+    if ! lspci | grep -qi 'vga.*nvidia\|3d.*nvidia'; then
+        warn "Видеокарта NVIDIA не обнаружена через lspci — продолжаю всё равно"
+    fi
+
+    setup_secure_boot_key
+
+    local kver
+    kver="$(latest_kernel)"
+
+    sudo dnf install -y "kernel-devel-${kver%.*}" 2>/dev/null || sudo dnf install -y kernel-devel
+    sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-power
+    # Необязательные дополнения: NVDEC через VA-API, настройки, vulkaninfo
+    sudo dnf install -y --skip-unavailable nvidia-settings libva-nvidia-driver vulkan-tools
+
+    # Сохранение видеопамяти при сне/гибернации (RPM Fusion: experimental)
+    sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service || true
+
+    step "Сборка модуля ядра для $kver (до ~5 минут)"
+    sudo akmods --force --kernels "$kver" || true
+
+    local i
+    for i in $(seq 1 60); do
+        if modinfo -F version nvidia -k "$kver" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 5
+    done
+    if modinfo -F version nvidia -k "$kver" >/dev/null 2>&1; then
+        ok "модуль nvidia $(modinfo -F version nvidia -k "$kver") собран для $kver"
+        # Модуль должен попасть в initramfs, чтобы nouveau не перехватил карту
+        sudo dracut --force --kver "$kver"
+    else
+        warn "модуль ещё не собран; смотрите: journalctl -u akmods, /var/cache/akmods/nvidia/"
+        NOTES+=("Модуль nvidia не собрался во время установки — проверьте 'modinfo -F version nvidia' после перезагрузки.")
+    fi
+    NEED_REBOOT=1
+}
+
+# --- 3. Power limit -----------------------------------------------------------
+install_power_limit() {
+    step "nvidia-power-limit.service (${POWER_LIMIT_W} Вт)"
+
+    # Значение вынесено в отдельный файл — менять можно без правки юнита
+    sudo tee /etc/default/nvidia-power-limit >/dev/null <<EOF
+# Лимит мощности GPU в ваттах (RTX 5080: стоковый 360 Вт).
+# После изменения: sudo systemctl restart nvidia-power-limit.service
+POWER_LIMIT=${POWER_LIMIT_W}
+EOF
+
+    sudo tee /usr/local/bin/nvidia-power-limit >/dev/null <<'EOF'
+#!/usr/bin/env bash
+# Устанавливает power limit для всех NVIDIA GPU (значение из /etc/default/nvidia-power-limit)
+set -euo pipefail
+POWER_LIMIT="${POWER_LIMIT:-250}"
+[[ -r /etc/default/nvidia-power-limit ]] && . /etc/default/nvidia-power-limit
+
+# Ждём, пока драйвер поднимется (до 60 с)
+for _ in $(seq 1 30); do
+    nvidia-smi -L >/dev/null 2>&1 && break
+    sleep 2
+done
+nvidia-smi -L >/dev/null 2>&1 || { echo "nvidia-smi недоступен" >&2; exit 1; }
+
+nvidia-smi -pm 1 >/dev/null || true   # persistence mode, чтобы лимит не сбрасывался
+
+while IFS=', ' read -r idx min max; do
+    min="${min%.*}"; max="${max%.*}"
+    want="$POWER_LIMIT"
+    (( want < min )) && want="$min"
+    (( want > max )) && want="$max"
+    echo "GPU $idx: power limit ${want} W (допустимо ${min}-${max} W)"
+    nvidia-smi -i "$idx" -pl "$want"
+done < <(nvidia-smi --query-gpu=index,power.min_limit,power.max_limit --format=csv,noheader,nounits)
+EOF
+    sudo chmod 755 /usr/local/bin/nvidia-power-limit
+
+    # Запуск при загрузке и повторно после выхода из сна (лимит сбрасывается на resume)
+    sudo tee /etc/systemd/system/nvidia-power-limit.service >/dev/null <<'EOF'
+[Unit]
+Description=Set NVIDIA GPU power limit
+After=systemd-modules-load.service nvidia-persistenced.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+ConditionPathExists=/usr/bin/nvidia-smi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nvidia-power-limit
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+EOF
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable nvidia-power-limit.service
+    ok "сервис включён — будет срабатывать при каждой загрузке и после сна"
+
+    # Применяем лимит сразу, не дожидаясь перезагрузки
+    if nvidia-smi -L >/dev/null 2>&1; then
+        if sudo systemctl restart nvidia-power-limit.service; then
+            ok "лимит применён сейчас: $(nvidia-smi --query-gpu=power.limit --format=csv,noheader | head -n1)"
+        else
+            warn "сервис не смог применить лимит — последние строки журнала:"
+            sudo journalctl -u nvidia-power-limit.service -n 15 --no-pager || true
+        fi
+    else
+        warn "драйвер NVIDIA ещё не загружен — лимит применится сам после перезагрузки"
+    fi
+    NOTES+=("Power limit: ${POWER_LIMIT_W} Вт. Изменить — /etc/default/nvidia-power-limit, проверить — 'nvidia-smi -q -d POWER'.")
+}
+
+# --- git: клонирование / обновление ------------------------------------------
+# Вывод идёт через tee (не терминал), поэтому git сам прогресс не показывает —
+# включаем его явно. --depth 1: качаем только последнюю версию, без истории.
+clone_or_update() {
+    local url="$1" dir="$2"
+    if [[ -d $dir ]] && ! git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+        # Остатки прерванного клонирования — откладываем в сторону, не удаляем
+        local bak
+        bak="$dir.broken-$(date +%Y%m%d-%H%M%S)"
+        warn "в $dir незавершённый клон — переношу в $bak"
+        mv "$dir" "$bak"
+    fi
+    if [[ -d $dir/.git ]]; then
+        git -C "$dir" pull --ff-only --progress || warn "git pull не удался — оставляю текущую версию"
+    else
+        git clone --depth 1 --progress "$url" "$dir"
+    fi
+}
+
+# --- 4. ComfyUI ---------------------------------------------------------------
+install_comfyui() {
+    local dir="$DOCS_DIR/ComfyUI"
+    step "ComfyUI → $dir"
+
+    sudo dnf install -y "$COMFY_PYTHON" "${COMFY_PYTHON}-devel" gcc gcc-c++ git \
+        || sudo dnf install -y python3 python3-devel gcc gcc-c++ git
+    local py="$COMFY_PYTHON"
+    command -v "$py" >/dev/null || py=python3
+    echo "  Python: $($py --version)"
+
+    clone_or_update https://github.com/Comfy-Org/ComfyUI.git "$dir"
+
+    if [[ ! -x $dir/venv/bin/python ]]; then
+        "$py" -m venv "$dir/venv"
+    fi
+    local vpy="$dir/venv/bin/python"
+    "$vpy" -m pip install --upgrade pip wheel setuptools
+    # PyTorch строго из индекса CUDA-сборок (cu130 поддерживает sm_120 / RTX 50xx)
+    echo "  Скачиваю PyTorch + CUDA-библиотеки (~3 ГБ) — строки появляются по одной на файл, это не зависание"
+    "$vpy" -m pip install --upgrade torch torchvision torchaudio \
+        --index-url "https://download.pytorch.org/whl/${PYTORCH_CUDA}"
+    "$vpy" -m pip install -r "$dir/requirements.txt"
+    if [[ -f $dir/manager_requirements.txt ]]; then
+        "$vpy" -m pip install -r "$dir/manager_requirements.txt"
+    fi
+
+    cat > "$dir/run.sh" <<EOF
+#!/usr/bin/env bash
+# Запуск ComfyUI: http://127.0.0.1:8188
+cd "$dir"
+exec "$dir/venv/bin/python" main.py --enable-manager --listen 127.0.0.1 --port 8188 "\$@"
+EOF
+    chmod +x "$dir/run.sh"
+    ln -sf "$dir/run.sh" "$HOME/.local/bin/comfyui"
+
+    cat > "$HOME/.local/share/applications/comfyui.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ComfyUI
+Comment=Stable Diffusion / Flux node UI (http://127.0.0.1:8188)
+Exec="$dir/run.sh" --auto-launch
+Icon=applications-graphics
+Terminal=true
+Categories=Graphics;
+EOF
+    ok "ComfyUI установлен. Запуск: comfyui  (или ярлык в меню)"
+    prepare_comfy_manager "$dir" install
+    NOTES+=("ComfyUI: $dir — модели кладите в $dir/models/checkpoints. Запуск: 'comfyui'.")
+}
+
+# --- 5. llama.cpp -------------------------------------------------------------
+add_cuda_repo() {
+    # Ищем репозиторий NVIDIA для текущей Fedora, иначе — ближайший младший
+    local v repo_url=""
+    for v in $(seq "$FEDORA_VER" -1 $((FEDORA_VER - 3))); do
+        local url="https://developer.download.nvidia.com/compute/cuda/repos/fedora${v}/x86_64/cuda-fedora${v}.repo"
+        if curl -fsI "$url" >/dev/null 2>&1; then repo_url="$url"; CUDA_REPO_VER="$v"; break; fi
+    done
+    [[ -n $repo_url ]] || return 1
+
+    local repo_file="/etc/yum.repos.d/cuda-fedora${CUDA_REPO_VER}.repo"
+    if [[ ! -f $repo_file ]]; then
+        curl -fsSL "$repo_url" | sudo tee "$repo_file" >/dev/null
+        # Драйвер берём ТОЛЬКО из RPM Fusion — из репо NVIDIA ставим лишь toolkit
+        echo 'exclude=nvidia-driver* nvidia-modprobe* nvidia-persistenced* nvidia-settings* nvidia-libXNVCtrl* nvidia-xconfig* kmod-nvidia* akmod-nvidia* dkms-nvidia* xorg-x11-drv-nvidia* libnvidia* nvidia-kmod* cuda-drivers*' \
+            | sudo tee -a "$repo_file" >/dev/null
+    fi
+    [[ $CUDA_REPO_VER == "$FEDORA_VER" ]] || warn "CUDA-репозиторий для Fedora $FEDORA_VER нет, использую fedora$CUDA_REPO_VER"
+}
+
+build_llama_cuda() {
+    local src="$1"
+    export PATH="/usr/local/cuda/bin:$PATH"
+    command -v nvcc >/dev/null || return 1
+    echo "  nvcc: $(nvcc --version | tail -n1)"
+    rm -rf "$src/build"
+    cmake -S "$src" -B "$src/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DLLAMA_BUILD_TESTS=OFF \
+        -DGGML_CUDA=ON \
+        -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH" \
+        -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
+        -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler" \
+    && cmake --build "$src/build" -j"$(nproc)"
+}
+
+build_llama_vulkan() {
+    local src="$1"
+    rm -rf "$src/build"
+    cmake -S "$src" -B "$src/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DLLAMA_BUILD_TESTS=OFF \
+        -DGGML_VULKAN=ON \
+    && cmake --build "$src/build" -j"$(nproc)"
+}
+
+install_llama() {
+    local src="$HOME/.local/src/llama.cpp"
+    step "llama.cpp (backend: $LLAMA_BACKEND) → $src"
+
+    sudo dnf install -y cmake ninja-build gcc gcc-c++ git libcurl-devel openssl-devel
+    # Зависимости Vulkan-бэкенда (запасной вариант, если CUDA не соберётся)
+    sudo dnf install -y --skip-unavailable vulkan-headers vulkan-loader-devel glslc glslang
+
+    mkdir -p "$(dirname "$src")"
+    clone_or_update https://github.com/ggml-org/llama.cpp.git "$src"
+
+    local built=""
+    if [[ $LLAMA_BACKEND == cuda ]]; then
+        if add_cuda_repo && sudo dnf install -y cuda-toolkit; then
+            if build_llama_cuda "$src"; then
+                built=cuda
+            else
+                warn "сборка с CUDA не удалась (часто — слишком новый gcc для nvcc). Пробую Vulkan."
+            fi
+        else
+            warn "не удалось поставить CUDA toolkit. Пробую Vulkan."
+        fi
+    fi
+    if [[ -z $built ]]; then
+        build_llama_vulkan "$src" || die "llama.cpp не собрался ни с CUDA, ни с Vulkan"
+        built=vulkan
+    fi
+
+    cmake --install "$src/build" --prefix "$HOME/.local" >/dev/null
+    ok "llama.cpp собран ($built): llama-cli, llama-server в ~/.local/bin"
+    NOTES+=("llama.cpp ($built): 'llama-server -hf ggml-org/gemma-3-4b-it-GGUF -ngl 99' → http://127.0.0.1:8080. Обновить: перезапустить скрипт с INSTALL_LLAMA=1.")
+}
+
+install_ollama() {
+    step "Ollama"
+    if command -v ollama >/dev/null; then
+        ok "уже установлен ($(ollama --version 2>/dev/null | head -n1))"
+    else
+        curl -fsSL https://ollama.com/install.sh | sh
+        ok "Ollama установлен (systemd: ollama.service)"
+    fi
+}
+
+# --- 6. LM Studio -------------------------------------------------------------
+install_lmstudio() {
+    local appdir="$HOME/Applications"
+    local app="$appdir/LM-Studio.AppImage"
+    step "LM Studio → $app"
+
+    # AppImage требует FUSE2
+    sudo dnf install -y fuse fuse-libs
+
+    mkdir -p "$appdir"
+    local url
+    url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://lmstudio.ai/download/latest/linux/x64)"
+    echo "  $url"
+    curl -fL --progress-bar -o "$app.part" "$url"
+    mv -f "$app.part" "$app"
+    chmod +x "$app"
+
+    # Иконка из AppImage
+    local icon="applications-science" tmp
+    tmp="$(mktemp -d)"
+    if (cd "$tmp" && "$app" --appimage-extract '*.png' >/dev/null 2>&1); then
+        local png
+        png="$(find "$tmp/squashfs-root" -maxdepth 1 -name '*.png' | head -n1)"
+        [[ -z $png ]] && png="$(find "$tmp/squashfs-root" -name '*.png' -path '*512*' | head -n1)"
+        if [[ -n $png ]]; then
+            mkdir -p "$HOME/.local/share/icons"
+            cp "$png" "$HOME/.local/share/icons/lm-studio.png"
+            icon="$HOME/.local/share/icons/lm-studio.png"
+        fi
+    fi
+    rm -rf "$tmp"
+
+    cat > "$HOME/.local/share/applications/lm-studio.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=LM Studio
+Comment=Run local LLMs
+Exec="$app" %U
+Icon=$icon
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=LM Studio
+EOF
+    ln -sf "$app" "$HOME/.local/bin/lm-studio"
+    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    ok "LM Studio установлен (меню приложений или 'lm-studio')"
+    NOTES+=("LM Studio: после первого запуска CLI включается командой '~/.lmstudio/bin/lms bootstrap'.")
+}
+
+# --- 9. Мониторинг -------------------------------------------------------------
+# Ищем monitoring/setup-monitoring.sh: MONITORING_SCRIPT, рядом, уровнем выше, в $HOME
+find_monitoring_script() {
+    local c
+    for c in "${MONITORING_SCRIPT:-}" \
+             "$SCRIPT_DIR/monitoring/setup-monitoring.sh" \
+             "$SCRIPT_DIR/../monitoring/setup-monitoring.sh"; do
+        if [[ -n $c && -f $c ]]; then realpath "$c"; return 0; fi
+    done
+    c="$(find "$HOME" -maxdepth 5 -path '*/monitoring/setup-monitoring.sh' -not -path '*/.*' \
+            -print -quit 2>/dev/null || true)"
+    [[ -n $c ]] && echo "$c"
+}
+
+install_monitoring() {
+    local script
+    step "Мониторинг: VictoriaMetrics + Grafana"
+    script="$(find_monitoring_script)" \
+        || die "не найден monitoring/setup-monitoring.sh (искал рядом со скриптом, уровнем выше и в $HOME). Скопируйте папку monitoring рядом с $(basename "$0") или запустите с MONITORING_SCRIPT=/путь/к/setup-monitoring.sh"
+    echo "  $script"
+    bash "$script"
+    NOTES+=("Grafana: http://127.0.0.1:3000 (admin / admin при первом входе).")
+}
+
+# --- 10/11. Swap ----------------------------------------------------------------
+ask_yes() {   # ask_yes "Вопрос" [ответ по умолчанию 0|1]
+    local ans def="${2:-0}"
+    if [[ ! -t 0 ]]; then return $(( def == 1 ? 0 : 1 )); fi
+    read -r -p "  $1 1 — да, 0 — нет [$def]: " ans || true
+    ans="${ans//[[:space:]]/}"
+    [[ ${ans:-$def} == 1 ]]
+}
+
+swap_active() { [[ " $(swapon --show=NAME --noheadings 2>/dev/null | tr '\n' ' ') " == *" $1 "* ]]; }
+
+# Все swap по строке «имя|тип|размер|состояние»: активные, записи из fstab и наш файл
+list_swaps() {
+    local name type size seen=" "
+    while read -r name type size; do
+        [[ -n $name ]] || continue
+        [[ $name == /dev/zram* ]] && type=zram
+        echo "$name|$type|$size|активен"
+        seen+="$name "
+    done < <(swapon --show=NAME,TYPE,SIZE --noheadings --raw 2>/dev/null)
+
+    while read -r name; do
+        [[ -n $name && $seen != *" $name "* ]] || continue
+        if [[ -f $name ]]; then
+            echo "$name|file|$(du -h --apparent-size "$name" 2>/dev/null | cut -f1)|не активен"
+        else
+            echo "$name|partition|?|не активен"
+        fi
+        seen+="$name "
+    done < <(awk '$1 !~ /^#/ && $3 == "swap" {print $1}' /etc/fstab 2>/dev/null || true
+             if [[ -f $SWAP_FILE ]]; then echo "$SWAP_FILE"; fi)
+}
+
+swap_summary() {
+    local name type size state out=""
+    while IFS='|' read -r name type size state; do
+        [[ $state == активен ]] && out+="${out:+, }${name#/dev/} $size"
+    done < <(list_swaps)
+    echo "${out:-нет}"
+}
+
+# Убирает swap-строки для устройства из /etc/fstab: delete — удалить, comment — закомментировать
+fstab_drop() {
+    local name="$1" uuid="$2" mode="$3" cond content
+    cond='$1 !~ /^#/ && $3 == "swap" && ($1 == n || (u != "UUID=" && $1 == u))'
+    awk -v n="$name" -v u="UUID=$uuid" "$cond {f=1} END {exit !f}" /etc/fstab || return 0
+    sudo cp -a /etc/fstab "/etc/fstab.bak-$(date +%Y%m%d-%H%M%S)"
+    content="$(awk -v n="$name" -v u="UUID=$uuid" -v mode="$mode" "
+        $cond { if (mode == \"comment\") print \"# \" \$0 \"   # отключено fedora-rtx5080-setup\"; next }
+        { print }" /etc/fstab)"
+    [[ -n $content ]] || die "не удалось разобрать /etc/fstab — файл не тронут"
+    printf '%s\n' "$content" | sudo tee /etc/fstab >/dev/null
+    sudo systemctl daemon-reload
+}
+
+remove_swap_entry() {
+    local name="$1" type="$2" state="$3" uuid dir
+    if [[ $state == активен ]]; then
+        echo "  swapoff $name (данные из swap вернутся в RAM, может занять время)…"
+        sudo swapoff "$name"
+    fi
+    case $type in
+        zram)
+            # Пустой конфиг в /etc перекрывает /usr/lib/systemd/zram-generator.conf → zram не создаётся
+            if [[ -f /etc/systemd/zram-generator.conf ]] \
+                && ! grep -q fedora-rtx5080-setup /etc/systemd/zram-generator.conf; then
+                sudo cp -a /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.bak
+            fi
+            echo "# zram отключён fedora-rtx5080-setup. Вернуть: sudo rm /etc/systemd/zram-generator.conf" \
+                | sudo tee /etc/systemd/zram-generator.conf >/dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl stop "systemd-zram-setup@${name#/dev/}.service" 2>/dev/null || true
+            ok "zram $name отключён и не включится после перезагрузки"
+            ;;
+        file)
+            fstab_drop "$name" "" delete
+            sudo rm -f "$name"
+            sudo semanage fcontext -d "$name" >/dev/null 2>&1 || true
+            # Пустой каталог/подтом /swap, созданный этим скриптом, тоже убираем
+            dir="$(dirname "$name")"
+            if [[ $name == "$SWAP_FILE" && -d $dir && -z "$(sudo ls -A "$dir")" ]]; then
+                sudo btrfs subvolume delete "$dir" >/dev/null 2>&1 || sudo rmdir "$dir" || true
+            fi
+            ok "swap-файл $name удалён"
+            ;;
+        *)
+            if [[ $name == UUID=* ]]; then
+                uuid="${name#UUID=}"
+            else
+                uuid="$(sudo blkid -s UUID -o value "$name" 2>/dev/null || true)"
+            fi
+            fstab_drop "$name" "$uuid" comment
+            ok "раздел $name отключён: строка в /etc/fstab закомментирована, сам раздел не тронут"
+            ;;
+    esac
+}
+
+remove_swap() {
+    step "Удаление swap"
+    local rows=() row i name type size state hint choice tok picked=()
+    while IFS= read -r row; do rows+=("$row"); done < <(list_swaps)
+    if (( ${#rows[@]} == 0 )); then
+        ok "swap не настроен — удалять нечего"
+        return 0
+    fi
+    for i in "${!rows[@]}"; do
+        IFS='|' read -r name type size state <<<"${rows[i]}"
+        case $type in
+            zram) hint="zram: сжатый swap в RAM (Fedora по умолчанию)" ;;
+            file) hint="swap-файл" ;;
+            *)    hint="раздел диска" ;;
+        esac
+        printf '   %d) %s  %s  %s — %s\n' $((i + 1)) "$name" "$size" "$state" "$hint"
+    done
+    echo "   0) Отмена"
+    if [[ ! -t 0 ]]; then
+        warn "для выбора нужен терминал — пропускаю"
+        return 0
+    fi
+    read -r -p "  Что удалить (можно несколько через пробел): " choice || true
+    for tok in ${choice//,/ }; do
+        if [[ ! $tok =~ ^[0-9]+$ ]] || (( 10#$tok > ${#rows[@]} )); then
+            warn "нет пункта «${tok}» — ничего не удаляю"
+            return 0
+        fi
+        if (( 10#$tok == 0 )); then ok "отменено"; return 0; fi
+        picked+=("${rows[10#$tok - 1]}")
+    done
+    if (( ${#picked[@]} == 0 )); then ok "ничего не выбрано"; return 0; fi
+
+    echo "  Будет отключено и удалено:"
+    for row in "${picked[@]}"; do echo "    • ${row%%|*}"; done
+    if ! ask_yes "Продолжить?" 0; then ok "отменено"; return 0; fi
+    for row in "${picked[@]}"; do
+        IFS='|' read -r name type size state <<<"$row"
+        remove_swap_entry "$name" "$type" "$state"
+    done
+    echo "  Сейчас: $(swap_summary)"
+    if [[ $(swap_summary) == нет ]]; then
+        warn "swap не осталось — при нехватке RAM процессы будет завершать OOM killer"
+    fi
+}
+
+install_swap() {
+    step "Swap-файл $SWAP_FILE"
+    echo "  Сейчас: $(swap_summary)"
+    local dir parent fstype ram_gb free_gb size def state
+    dir="$(dirname "$SWAP_FILE")"
+    ram_gb="$(awk '/^MemTotal/ {printf "%d", $2 / 1048576 + 0.5}' /proc/meminfo)"
+
+    if [[ -e $SWAP_FILE ]]; then
+        echo "  $SWAP_FILE уже есть ($(du -h --apparent-size "$SWAP_FILE" | cut -f1))."
+        if ! ask_yes "Пересоздать с другим размером?" 0; then ok "оставляю как есть"; return 0; fi
+        state="не активен"; if swap_active "$SWAP_FILE"; then state="активен"; fi
+        remove_swap_entry "$SWAP_FILE" file "$state"
+    fi
+
+    parent="$dir"; while [[ ! -d $parent ]]; do parent="$(dirname "$parent")"; done
+    free_gb="$(df -BG --output=avail "$parent" | tail -n1 | tr -dc '0-9')"
+    def=$(( ram_gb < 32 ? ram_gb : 32 ))
+    (( def <= free_gb / 2 )) || def=$(( free_gb / 4 ))
+
+    size="$SWAP_SIZE_GB"
+    if [[ -z $size ]]; then
+        if [[ ! -t 0 ]]; then
+            warn "нет терминала и не задан SWAP_SIZE_GB — пропускаю"
+            return 0
+        fi
+        read -r -p "  Размер swap-файла в ГБ (RAM ${ram_gb} ГБ, свободно на диске ${free_gb} ГБ) [${def}]: " size || true
+        size="${size//[[:space:]]/}"; size="${size:-$def}"
+    fi
+    if [[ ! $size =~ ^[0-9]+$ ]] || (( 10#$size == 0 )); then
+        warn "размер должен быть целым числом ГБ, а не «${size}» — пропускаю"
+        return 0
+    fi
+    size=$(( 10#$size ))
+    if (( size > free_gb - 5 )); then
+        warn "не хватает места: нужно ${size} ГБ + 5 ГБ запаса, свободно ${free_gb} ГБ — пропускаю"
+        return 0
+    fi
+
+    fstype="$(findmnt -no FSTYPE --target "$parent")"
+    echo "  Создаю ${size} ГБ на ${fstype}…"
+    if [[ $fstype == btrfs ]]; then
+        # Отдельный подтом — swap не попадёт в снапшоты; NOCOW и без сжатия выставит mkswapfile
+        [[ -d $dir ]] || sudo btrfs subvolume create "$dir"
+        sudo btrfs filesystem mkswapfile --size "${size}g" "$SWAP_FILE"
+    else
+        sudo mkdir -p "$dir"
+        sudo fallocate -l "${size}G" "$SWAP_FILE" \
+            || sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count=$(( size * 1024 )) status=progress
+        sudo chmod 600 "$SWAP_FILE"
+        sudo mkswap "$SWAP_FILE" >/dev/null
+    fi
+
+    # SELinux: без метки swapfile_t swapon при загрузке будет запрещён
+    sudo dnf install -y -q --skip-unavailable policycoreutils-python-utils >/dev/null 2>&1 || true
+    {
+        if command -v semanage >/dev/null; then
+            sudo semanage fcontext -a -t swapfile_t "$SWAP_FILE" 2>/dev/null \
+                || sudo semanage fcontext -m -t swapfile_t "$SWAP_FILE"
+            sudo restorecon -F "$SWAP_FILE"
+        else
+            sudo chcon -t swapfile_t "$SWAP_FILE"
+        fi
+    } || warn "не удалось выставить SELinux-метку swapfile_t"
+
+    fstab_drop "$SWAP_FILE" "" delete
+    echo "$SWAP_FILE none swap defaults,pri=10 0 0" | sudo tee -a /etc/fstab >/dev/null
+    sudo systemctl daemon-reload
+    sudo swapon --priority 10 "$SWAP_FILE"
+    ok "swap-файл ${size} ГБ включён и прописан в /etc/fstab"
+    echo "  Сейчас: $(swap_summary)"
+    NOTES+=("Swap: $SWAP_FILE ${size} ГБ, приоритет 10 (zram, если есть, используется первым).")
+}
+
+# --- 13. Установка .deb-пакета ---------------------------------------------------
+# Fedora не ставит .deb напрямую. Два способа:
+#   distrobox — контейнер Ubuntu, где .deb ставится через apt со всеми зависимостями,
+#               а программа экспортируется в меню Fedora (работает почти всегда);
+#   alien     — конвертация в .rpm и установка в саму Fedora (только простые программы).
+deb_box() { distrobox enter --no-tty "$DEB_BOX" -- "$@"; }
+
+# Выбор .deb-файла: последние найденные в домашней папке или путь вручную → DEB_FILE
+choose_deb() {
+    local files=() f i n choice manual
+    while IFS=$'\t' read -r _ f; do
+        files+=("$f")
+    done < <(find "$HOME" -maxdepth 3 -type f -iname '*.deb' -not -path '*/.*' -printf '%T@\t%p\n' 2>/dev/null \
+                 | sort -rn | head -n 20)
+
+    echo "  Найденные .deb (сначала новые):"
+    for i in "${!files[@]}"; do
+        f="${files[i]}"
+        printf '   %d) %s  (%s, %s)\n' $((i + 1)) "${f#"$HOME"/}" \
+            "$(du -h "$f" | cut -f1)" "$(date -r "$f" +%d.%m.%Y)"
+    done
+    (( ${#files[@]} > 0 )) || echo "   (в домашней папке .deb не найдено)"
+    manual=$(( ${#files[@]} + 1 ))
+    printf '   %d) Указать путь вручную (можно перетащить файл в окно терминала)\n' "$manual"
+    echo "   0) Отмена"
+
+    read -r -p "  Какой файл установить: " choice || true
+    choice="${choice//[[:space:]]/}"
+    if [[ ! $choice =~ ^[0-9]+$ ]] || (( 10#$choice == 0 || 10#$choice > manual )); then
+        ok "отменено"
+        return 1
+    fi
+    n=$((10#$choice))
+    if (( n == manual )); then
+        read -r -p "  Путь к .deb: " f || true
+        # Перетаскивание в терминал даёт 'путь' или file:///путь
+        f="${f#"${f%%[![:space:]]*}"}"; f="${f%"${f##*[![:space:]]}"}"
+        f="${f#\'}"; f="${f%\'}"; f="${f#\"}"; f="${f%\"}"; f="${f#file://}"
+        f="${f/#\~/$HOME}"
+    else
+        f="${files[n - 1]}"
+    fi
+
+    if [[ ! -f $f ]]; then
+        warn "файл не найден: $f"
+        return 1
+    fi
+    if [[ $(head -c 7 "$f") != '!<arch>' ]]; then
+        warn "это не .deb-пакет: $f"
+        return 1
+    fi
+    # Контейнер distrobox видит только домашнюю папку — файлы извне копируем в неё
+    if [[ $(realpath "$f") != "$HOME"/* ]]; then
+        mkdir -p "$HOME/.cache/deb-install"
+        cp -f "$f" "$HOME/.cache/deb-install/"
+        f="$HOME/.cache/deb-install/$(basename "$f")"
+    fi
+    DEB_FILE="$(realpath "$f")"
+}
+
+install_deb_distrobox() {
+    local deb="$1" pkg ver line nv=() exported=0
+    sudo dnf install -y distrobox podman
+    if ! podman container exists "$DEB_BOX" 2>/dev/null; then
+        nvidia-smi -L >/dev/null 2>&1 && nv=(--nvidia)   # драйвер NVIDIA хоста внутри контейнера
+        echo "  Создаю контейнер $DEB_BOX ($DEB_IMAGE) — в первый раз это несколько минут…"
+        distrobox create --yes --name "$DEB_BOX" --image "$DEB_IMAGE" ${nv[@]+"${nv[@]}"}
+    fi
+
+    pkg="$(deb_box dpkg-deb -f "$deb" Package | tr -d '\r')"
+    ver="$(deb_box dpkg-deb -f "$deb" Version | tr -d '\r')"
+    echo "  Пакет: $pkg $ver"
+    deb_box sudo apt-get update
+    deb_box sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$deb"
+
+    # Ярлыки программы → меню Fedora; если ярлыков нет — команды → ~/.local/bin
+    while IFS= read -r line; do
+        deb_box distrobox-export --app "$(basename "$line" .desktop)"
+        exported=1
+    done < <(deb_box dpkg -L "$pkg" | tr -d '\r' | grep -E '^/usr/share/applications/[^/]+\.desktop$' || true)
+    if (( exported == 0 )); then
+        while IFS= read -r line; do
+            deb_box distrobox-export --bin "$line" --export-path "$HOME/.local/bin"
+            exported=1
+        done < <(deb_box dpkg -L "$pkg" | tr -d '\r' | grep -E '^/usr/(local/)?s?bin/[^/]+$' || true)
+    fi
+
+    if (( exported == 1 )); then
+        ok "$pkg установлен в контейнер $DEB_BOX и добавлен в меню приложений / ~/.local/bin"
+    else
+        ok "$pkg установлен в контейнер $DEB_BOX (ярлыков и команд в пакете не нашлось)"
+    fi
+    NOTES+=("$pkg (.deb): запуск — из меню приложений или 'distrobox enter $DEB_BOX -- <команда>'. Удалить: 'distrobox enter $DEB_BOX -- sudo apt remove $pkg'.")
+}
+
+install_deb_alien() {
+    local deb="$1" work rpms=()
+    if ! sudo dnf install -y alien rpm-build; then
+        warn "alien недоступен — используйте способ 1 (distrobox)"
+        return 0
+    fi
+    work="$(mktemp -d)"
+    echo "  Конвертирую $(basename "$deb") в .rpm…"
+    (cd "$work" && sudo alien --to-rpm --scripts "$deb")
+    rpms=("$work"/*.rpm)
+    if [[ ! -f ${rpms[0]} ]]; then
+        warn "alien не создал .rpm — используйте способ 1 (distrobox)"
+        return 0
+    fi
+    if sudo dnf install -y "${rpms[@]}"; then
+        ok "установлено: $(basename "${rpms[0]}")"
+        NOTES+=(".deb через alien: $(basename "${rpms[0]}"). Удалить: 'sudo dnf remove $(rpm -qp --qf '%{NAME}' "${rpms[0]}")'.")
+    else
+        warn "rpm не установился (часто из-за конфликтов с системными пакетами) — используйте способ 1 (distrobox)"
+    fi
+    if [[ $work == /tmp/* ]]; then sudo rm -rf -- "$work"; fi
+}
+
+install_deb() {
+    step "Установка .deb-пакета"
+    if [[ ! -t 0 ]]; then
+        warn "для выбора файла нужен терминал — пропускаю"
+        return 0
+    fi
+    DEB_FILE=""
+    choose_deb || return 0
+    echo "  Файл: $DEB_FILE"
+    echo
+    echo "  Как устанавливать:"
+    echo "   1) В контейнере Ubuntu (distrobox) — зависимости ставятся сами, работает почти всегда (рекомендуется)"
+    echo "   2) Конвертировать в .rpm (alien) и поставить прямо в Fedora — только для простых программ"
+    echo "   0) Отмена"
+    local method
+    read -r -p "  Способ [1]: " method || true
+    case ${method//[[:space:]]/} in
+        ""|1) install_deb_distrobox "$DEB_FILE" ;;
+        2)    install_deb_alien "$DEB_FILE" ;;
+        *)    ok "отменено" ;;
+    esac
+}
+
+# --- 14–18. Cut Movie (Drone Review) ------------------------------------------
+# Веб-инструмент разбора и нарезки видео с дрона DJI (FastAPI + ffmpeg NVENC).
+# Ставится без контейнера: git clone + venv, ffmpeg с NVENC и vid.stab — из RPM Fusion.
+#   14 — проверить, каких пакетов не хватает      15 — установить
+#   16 — проверить обновления на GitHub           17 — установить обновления
+#   18 — запустить (ссылки для этого компьютера и для других устройств в сети)
+# Запуск — ~/.local/bin/cut-movie: сам подбирает свободный порт (см. CUTMOVIE_RESERVED_PORTS).
+CUTMOVIE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cut-movie/env"
+CUTMOVIE_LAUNCHER="$HOME/.local/bin/cut-movie"
+
+# Версия установленного проекта: «a1b2c3d от 2026-11-30»
+cm_version() {
+    git -C "$CUTMOVIE_DIR" log -1 --format='%h от %cd' --date=short 2>/dev/null || echo "?"
+}
+
+# Python-пакеты из requirements-файла, которых нет в .venv или версия не та (по строке на пакет).
+# cm_pip_mismatch [requirements.txt|requirements-models.txt]; «>=» проверяется только на наличие
+cm_pip_mismatch() {
+    local dir="$CUTMOVIE_DIR" req="$CUTMOVIE_DIR/${1:-requirements.txt}"
+    [[ -x $dir/.venv/bin/python && -f $req ]] || return 0
+    "$dir/.venv/bin/python" - "$req" <<'PY' 2>/dev/null || true
+import re, sys
+from importlib.metadata import version, PackageNotFoundError
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.split("#")[0].strip()
+    m = re.match(r"([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*(==\s*([^\s;,]+))?", line)
+    if not line or not m:
+        continue
+    name, want = m.group(1), m.group(4)
+    try:
+        have = version(name)
+    except PackageNotFoundError:
+        print(f"{name} (не установлен)")
+        continue
+    if want and have != want:
+        print(f"{name} {have} → {want}")
+PY
+}
+
+# Порт, на котором Cut Movie уже работает (пусто — не запущен)
+cm_running_port() {
+    local base p
+    base="$(cutmovie_port)"
+    for (( p = base; p <= base + 50; p++ )); do
+        if curl -fs --max-time 2 "http://127.0.0.1:$p/api/config" 2>/dev/null | grep -q '"codecs"'; then
+            echo "$p"; return 0
+        fi
+    done
+    return 0
+}
+
+# Строка проверки: cm_item 1|0 "что" ["подсказка"]
+cm_item() {
+    if [[ $1 == 1 ]]; then
+        ok "$2"
+    else
+        warn "нет: $2${3:+ — $3}"
+        CM_MISSING+=("$2")
+    fi
+}
+
+# То же для необязательного (нейросети): cm_opt 1|0 "что" ["подсказка"]
+cm_opt() {
+    if [[ $1 == 1 ]]; then
+        ok "$2"
+    else
+        warn "нет: $2${3:+ — $3}"
+        CM_OPT_MISSING+=("$2")
+    fi
+}
+
+# Установлены ли Python-модули (быстро, без импорта): cm_has_modules torch open_clip …
+cm_has_modules() {
+    [[ -x $CUTMOVIE_DIR/.venv/bin/python ]] || return 1
+    "$CUTMOVIE_DIR/.venv/bin/python" -c 'import importlib.util as u, sys
+sys.exit(0 if all(u.find_spec(m) for m in sys.argv[1:]) else 1)' "$@" 2>/dev/null
+}
+
+# Отвечает ли Ollama и есть ли в ней vision-модель для Cut Movie
+cm_ollama_up()  { curl -fs --max-time 3 "${OLLAMA_HOST:-http://127.0.0.1:11434}/api/tags" >/dev/null 2>&1; }
+cm_ollama_has() {
+    local want="${CUTMOVIE_VLM_MODEL%%:*}"
+    curl -fs --max-time 3 "${OLLAMA_HOST:-http://127.0.0.1:11434}/api/tags" 2>/dev/null \
+        | grep -oE '"name":"[^"]+"' | grep -qE "\"(${CUTMOVIE_VLM_MODEL}|${want}(:[^\"]*)?)\""
+}
+
+# Нейросети для анализа (необязательно): CLIP, YOLO, VLM через Ollama
+cutmovie_check_models() {
+    local dir="$CUTMOVIE_DIR" have bad m
+    CM_OPT_MISSING=()
+    echo "  Нейросети для анализа (необязательно — без них работает анализ по порогам):"
+    if [[ ! -x $dir/.venv/bin/python ]]; then
+        cm_opt 0 "окружение Python" "сначала пункт $(num cutmovie)"
+        return 0
+    fi
+    if [[ -f $dir/requirements-models.txt ]]; then
+        bad="$(cm_pip_mismatch requirements-models.txt)"
+        if [[ -z $bad ]]; then
+            ok "Python-пакеты из requirements-models.txt (torch, open_clip, ultralytics)"
+        else
+            while IFS= read -r m; do cm_opt 0 "Python-пакет $m"; done <<< "$bad"
+        fi
+    fi
+    if cm_has_modules torch; then
+        have=0
+        "$dir/.venv/bin/python" -c 'import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)' \
+            >/dev/null 2>&1 && have=1
+        cm_opt "$have" "torch видит видеокарту (CUDA)" "без этого CLIP и YOLO считают на CPU"
+    fi
+    have=0; command -v ollama >/dev/null 2>&1 && have=1
+    cm_opt "$have" "Ollama (для VLM-описаний сегментов)"
+    if [[ $have == 1 ]]; then
+        have=0; cm_ollama_up && have=1
+        cm_opt "$have" "Ollama запущена (ollama.service)" "sudo systemctl enable --now ollama"
+        if [[ $have == 1 ]]; then
+            have=0; cm_ollama_has && have=1
+            cm_opt "$have" "vision-модель $CUTMOVIE_VLM_MODEL в Ollama" "ollama pull $CUTMOVIE_VLM_MODEL"
+        fi
+    fi
+}
+
+# 14. Что нужно для Cut Movie и чего не хватает (ничего не устанавливает)
+cutmovie_check() {
+    local dir="$CUTMOVIE_DIR" have bad m
+    CM_MISSING=()
+    step "Cut Movie: проверка нужных пакетов"
+
+    echo "  Системные пакеты:"
+    have=0; rpm -q rpmfusion-free-release rpmfusion-nonfree-release >/dev/null 2>&1 && have=1
+    cm_item "$have" "RPM Fusion" "пункт 1 (или $(num cutmovie) — добавит сам)"
+
+    if rpm -q ffmpeg >/dev/null 2>&1; then
+        ok "ffmpeg (RPM Fusion)"
+    elif rpm -q ffmpeg-free >/dev/null 2>&1; then
+        cm_item 0 "ffmpeg из RPM Fusion" "стоит ffmpeg-free из Fedora: без vid.stab, NVENC может не быть"
+    else
+        cm_item 0 "ffmpeg"
+    fi
+    if command -v ffmpeg >/dev/null 2>&1; then
+        have=0; ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_nvenc && have=1
+        cm_item "$have" "ffmpeg: кодировщик NVENC (h264_nvenc)" "без него экспорт идёт на CPU"
+        have=0; ffmpeg -hide_banner -filters 2>/dev/null | grep -q vidstab && have=1
+        cm_item "$have" "ffmpeg: фильтр vid.stab" "без него не работает стабилизация"
+    fi
+    have=0; nvidia-smi -L >/dev/null 2>&1 && have=1
+    cm_item "$have" "драйвер NVIDIA работает (nvidia-smi)" "пункт 2, затем перезагрузка"
+
+    have=0; command -v "$CUTMOVIE_PYTHON" >/dev/null 2>&1 && have=1
+    cm_item "$have" "$CUTMOVIE_PYTHON"
+    have=0; command -v git >/dev/null 2>&1 && have=1;  cm_item "$have" "git"
+    have=0; command -v curl >/dev/null 2>&1 && have=1; cm_item "$have" "curl"
+    have=0; command -v ss >/dev/null 2>&1 && have=1;   cm_item "$have" "ss (пакет iproute)"
+
+    echo "  Проект:"
+    have=0; [[ -d $dir/.git ]] && have=1
+    cm_item "$have" "исходники Cut Movie в $dir"
+    have=0; [[ -x $dir/.venv/bin/python ]] && have=1
+    cm_item "$have" "окружение Python ($dir/.venv)"
+    if [[ $have == 1 ]]; then
+        bad="$(cm_pip_mismatch)"
+        if [[ -z $bad ]]; then
+            ok "Python-пакеты из requirements.txt"
+        else
+            while IFS= read -r m; do cm_item 0 "Python-пакет $m"; done <<< "$bad"
+        fi
+    fi
+    have=0; [[ -x $CUTMOVIE_LAUNCHER ]] && have=1
+    cm_item "$have" "команда запуска cut-movie"
+    have=0; [[ -f $CUTMOVIE_CONF ]] && have=1
+    cm_item "$have" "настройки $CUTMOVIE_CONF"
+
+    cutmovie_check_models
+
+    echo
+    if (( ${#CM_MISSING[@]} == 0 )); then
+        ok "Основное на месте. Запуск — пункт $(num cutmovie_run)"
+    else
+        warn "Не хватает основного: ${#CM_MISSING[@]}. Установить — пункт $(num cutmovie) или $(num cutmovie_deps)"
+    fi
+    if (( ${#CM_OPT_MISSING[@]} > 0 )); then
+        warn "Не хватает для нейросетей: ${#CM_OPT_MISSING[@]}. Установить всё — пункт $(num cutmovie_deps)"
+    else
+        ok "Нейросети (CLIP, YOLO, VLM) готовы"
+    fi
+}
+
+# Запускалка ~/.local/bin/cut-movie — общая для меню, ярлыка и терминала.
+# Пересоздаётся при установке (15) и обновлении (17).
+write_cutmovie_launcher() {
+    mkdir -p "$(dirname "$CUTMOVIE_LAUNCHER")" "$HOME/.local/share/applications"
+    sed -e "s#__APP_DIR__#${CUTMOVIE_DIR}#" -e "s#__CONF__#${CUTMOVIE_CONF}#" \
+        -e "s#__RESERVED__#${CUTMOVIE_RESERVED_PORTS}#" -e "s#__RUN_ITEM__#$(num cutmovie_run)#" \
+        > "$CUTMOVIE_LAUNCHER" <<'EOF'
+#!/usr/bin/env bash
+# Cut Movie (Drone Review) — запуск. Ctrl+C — остановить.
+#   cut-movie               — запустить (или открыть уже запущенный)
+#   cut-movie --print-port  — только узнать порт: «running ПОРТ» или «free ПОРТ»
+# Настройки: __CONF__
+# CUTMOVIE_PORT / CUTMOVIE_LISTEN из окружения важнее настроек.
+set -euo pipefail
+APP_DIR="__APP_DIR__"
+CONF="__CONF__"
+env_port="${CUTMOVIE_PORT:-}"
+env_listen="${CUTMOVIE_LISTEN:-}"
+if [[ -r $CONF ]]; then . "$CONF"; fi
+CUTMOVIE_PORT="${env_port:-${CUTMOVIE_PORT:-8000}}"
+CUTMOVIE_LISTEN="${env_listen:-${CUTMOVIE_LISTEN:-127.0.0.1}}"
+# Пустые значения не передаём — тогда приложение берёт свои значения по умолчанию
+for v in MEDIA_ROOTS DATA_DIR EXPORT_DIR HWACCEL; do
+    if [[ -n ${!v:-} ]]; then export "${v?}"; else unset "$v"; fi
+done
+# Порты других программ из fedora-rtx5080-setup.sh (ComfyUI, Grafana, llama-server …):
+# не занимаем их, даже если программы сейчас выключены
+RESERVED=" __RESERVED__ "
+LAST=$((CUTMOVIE_PORT + 50))
+
+is_cutmovie() { curl -fs --max-time 2 "http://127.0.0.1:$1/api/config" 2>/dev/null | grep -q '"codecs"'; }
+port_busy()   { [[ -n $(ss -Htln "sport = :$1" 2>/dev/null) ]]; }
+# Слушает ли порт не только loopback (т.е. доступен ли из сети)
+bound_lan()   { ss -Htln "sport = :$1" 2>/dev/null | awk '{print $4}' | grep -qvE '^(127\.|\[::1\]|::1)'; }
+
+show_links() {   # show_links ПОРТ 1|0
+    echo "  На этом компьютере:      http://127.0.0.1:$1"
+    if [[ $2 == 1 ]]; then
+        local ip
+        for ip in $(hostname -I 2>/dev/null); do
+            [[ $ip == *.*.*.* ]] && echo "  С других устройств сети: http://$ip:$1"
+        done
+        if systemctl is-active -q avahi-daemon 2>/dev/null; then
+            echo "  или по имени:            http://${HOSTNAME%%.*}.local:$1"
+        fi
+    else
+        echo "  С других устройств сети: закрыто — запустите пунктом __RUN_ITEM__ установщика"
+        echo "                           или поставьте CUTMOVIE_LISTEN=0.0.0.0 в $CONF"
+    fi
+}
+
+running=""
+for (( p = CUTMOVIE_PORT; p <= LAST; p++ )); do
+    if is_cutmovie "$p"; then running=$p; break; fi
+done
+
+free=""
+if [[ -z $running ]]; then
+    for (( p = CUTMOVIE_PORT; p <= LAST; p++ )); do
+        if [[ $RESERVED == *" $p "* ]] || port_busy "$p"; then continue; fi
+        free=$p; break
+    done
+    if [[ -z $free ]]; then
+        echo "Нет свободного порта в диапазоне $CUTMOVIE_PORT–$LAST" >&2
+        exit 1
+    fi
+fi
+
+if [[ ${1:-} == --print-port ]]; then
+    if [[ -n $running ]]; then echo "running $running"; else echo "free $free"; fi
+    exit 0
+fi
+
+# Уже запущен — показываем ссылки и открываем браузер
+if [[ -n $running ]]; then
+    lan=0; bound_lan "$running" && lan=1
+    echo "Cut Movie уже запущен (порт $running):"
+    show_links "$running" "$lan"
+    xdg-open "http://127.0.0.1:$running" >/dev/null 2>&1 || true
+    exit 0
+fi
+
+port=$free
+[[ $port == "$CUTMOVIE_PORT" ]] || echo "Порт $CUTMOVIE_PORT занят — использую $port"
+lan=1; [[ $CUTMOVIE_LISTEN == 127.* || $CUTMOVIE_LISTEN == localhost ]] && lan=0
+echo "Cut Movie: порт $port   (Ctrl+C — остановить)"
+show_links "$port" "$lan"
+echo "  Видео: ${MEDIA_ROOTS:-не задано — см. $CONF}"
+[[ -z ${EXPORT_DIR:-} ]] || mkdir -p "$EXPORT_DIR"
+
+# Браузер откроется, когда сервер ответит
+( for _ in $(seq 1 60); do
+      if is_cutmovie "$port"; then xdg-open "http://127.0.0.1:$port" >/dev/null 2>&1 || true; exit 0; fi
+      sleep 1
+  done ) &
+
+cd "$APP_DIR"
+export PORT="$port"   # приложение показывает по нему ссылку для сети в шапке интерфейса
+exec "$APP_DIR/.venv/bin/uvicorn" app.main:app --host "$CUTMOVIE_LISTEN" --port "$port"
+EOF
+    chmod +x "$CUTMOVIE_LAUNCHER"
+
+    # Иконка из проекта (packaging/cut-movie.png), если она там есть
+    local icon=video-x-generic
+    if [[ -f $CUTMOVIE_DIR/packaging/cut-movie.png ]]; then
+        mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps"
+        cp -f "$CUTMOVIE_DIR/packaging/cut-movie.png" "$HOME/.local/share/icons/hicolor/256x256/apps/cut-movie.png"
+        icon=cut-movie
+    fi
+    cat > "$HOME/.local/share/applications/cut-movie.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Cut Movie
+Comment=Разбор и нарезка видео с дрона DJI
+Exec=$CUTMOVIE_LAUNCHER
+Icon=$icon
+Terminal=true
+Categories=AudioVideo;Video;
+EOF
+    update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
+}
+
+# 15. Установка
+install_cutmovie() {
+    local dir="$CUTMOVIE_DIR" py
+    step "Cut Movie → $dir"
+
+    cm_install_system_pkgs
+    py="$CUTMOVIE_PYTHON"; command -v "$py" >/dev/null || py=python3
+
+    mkdir -p "$(dirname "$dir")"
+    clone_or_update "$CUTMOVIE_REPO" "$dir"
+    [[ -x $dir/.venv/bin/python ]] || "$py" -m venv "$dir/.venv"
+    "$dir/.venv/bin/python" -m pip install -q --upgrade pip
+    "$dir/.venv/bin/python" -m pip install -r "$dir/requirements.txt"
+    cm_after_install_checks
+    cm_write_config
+    write_cutmovie_launcher
+    ok "Cut Movie установлен ($(cm_version)). Запуск: пункт $(num cutmovie_run) меню, ярлык «Cut Movie» или команда 'cut-movie'"
+    echo "  Нейросети для анализа (CLIP, YOLO, VLM) — пункт $(num cutmovie_deps)"
+    NOTES+=("Cut Movie: папки с видео и порт — в $CUTMOVIE_CONF. Запуск — пункт $(num cutmovie_run) или 'cut-movie'.")
+}
+
+# Системные пакеты Cut Movie: ставятся только недостающие
+cm_install_system_pkgs() {
+    local p pkgs=()
+    # ffmpeg — из RPM Fusion: в ffmpeg-free нет vid.stab
+    if ! rpm -q ffmpeg >/dev/null 2>&1; then
+        if rpm -q ffmpeg-free >/dev/null 2>&1; then
+            sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
+        else
+            pkgs+=(ffmpeg)
+        fi
+    fi
+    for p in "$CUTMOVIE_PYTHON" git curl iproute; do
+        rpm -q "$p" >/dev/null 2>&1 || pkgs+=("$p")
+    done
+    if (( ${#pkgs[@]} > 0 )); then
+        echo "  Устанавливаю: ${pkgs[*]}"
+        if ! sudo dnf install -y "${pkgs[@]}"; then
+            warn "$CUTMOVIE_PYTHON недоступен — беру системный python3"
+            pkgs=("${pkgs[@]/$CUTMOVIE_PYTHON/python3}")
+            sudo dnf install -y "${pkgs[@]}"
+        fi
+    else
+        ok "системные пакеты уже есть"
+    fi
+}
+
+cm_after_install_checks() {
+    if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_nvenc; then
+        ok "ffmpeg: NVENC есть"
+    else
+        warn "ffmpeg без NVENC — экспорт пойдёт на CPU (медленнее)"
+    fi
+    ffmpeg -hide_banner -filters 2>/dev/null | grep -q vidstab \
+        || warn "ffmpeg без vid.stab — стабилизация при экспорте работать не будет"
+}
+
+# Настройки запуска: создаём один раз, дальше файл — ваш (повторная установка его не трогает)
+cm_write_config() {
+    local dir="$CUTMOVIE_DIR" videos roots="" r ans
+    if [[ ! -f $CUTMOVIE_CONF ]]; then
+        videos="$(xdg-user-dir VIDEOS 2>/dev/null || true)"
+        [[ -n $videos && $videos != "$HOME" ]] || videos="$HOME/Videos"
+        mkdir -p "$videos"
+        for r in /mnt/nas/drone /mnt/mac/drone "$videos"; do
+            [[ -d $r ]] && roots+="${roots:+:}$r"
+        done
+        if [[ -t 0 ]]; then
+            echo "  Папки с видео DJI через «:» (NAS, общая папка Mac, локальный диск)."
+            read -r -p "  [${roots}]: " ans || true
+            ans="${ans#"${ans%%[![:space:]]*}"}"; ans="${ans%"${ans##*[![:space:]]}"}"
+            [[ -z $ans ]] || roots="$ans"
+        fi
+        mkdir -p "$(dirname "$CUTMOVIE_CONF")"
+        cat > "$CUTMOVIE_CONF" <<EOF
+# Cut Movie — настройки запуска. После правки перезапустите Cut Movie.
+# Папки с исходниками DJI (*.MP4 / *.LRF / *.SRT) через «:» — для первого запуска.
+# Потом папки удобнее менять в интерфейсе (кнопка «Папки»): выбор там запоминается и важнее этой строки.
+MEDIA_ROOTS="${roots}"
+# Кэш анализа и превью (лучше на локальном SSD)
+DATA_DIR="${dir}/data"
+# Куда складывать нарезку для стоков
+EXPORT_DIR="${videos}/cut_movie_export"
+# auto | cuda | none — декодирование MP4 на видеокарте (NVDEC)
+HWACCEL=auto
+# Желаемый порт. Если он занят — берётся следующий свободный
+# (порты других программ из установщика пропускаются)
+CUTMOVIE_PORT=${CUTMOVIE_PORT}
+# Для ярлыка и команды cut-movie: 127.0.0.1 — только этот компьютер,
+# 0.0.0.0 — ещё и другие устройства в сети. Пункт запуска в меню всегда открывает доступ из сети.
+CUTMOVIE_LISTEN=127.0.0.1
+EOF
+        ok "настройки: $CUTMOVIE_CONF"
+    else
+        ok "настройки уже есть: $CUTMOVIE_CONF (не трогаю)"
+    fi
+}
+
+# 16. Все нужные пакеты: системные, Python (основные и нейросети), Ollama + vision-модель
+cutmovie_deps() {
+    local dir="$CUTMOVIE_DIR" py bad
+    step "Cut Movie: установка всех нужных пакетов"
+    if [[ ! -d $dir/.git ]]; then
+        warn "Cut Movie не установлен — сначала пункт $(num cutmovie)"
+        return 0
+    fi
+    cm_install_system_pkgs
+    py="$CUTMOVIE_PYTHON"; command -v "$py" >/dev/null || py=python3
+    [[ -x $dir/.venv/bin/python ]] || "$py" -m venv "$dir/.venv"
+    "$dir/.venv/bin/python" -m pip install -q --upgrade pip
+
+    bad="$(cm_pip_mismatch)"
+    if [[ -n $bad ]]; then
+        echo "  Python-пакеты из requirements.txt:"; sed 's/^/    /' <<< "$bad"
+        "$dir/.venv/bin/python" -m pip install -r "$dir/requirements.txt"
+    else
+        ok "Python-пакеты из requirements.txt уже есть"
+    fi
+
+    if [[ -f $dir/requirements-models.txt ]]; then
+        bad="$(cm_pip_mismatch requirements-models.txt)"
+        if [[ -n $bad ]]; then
+            echo "  Нейросети (CLIP, YOLO): torch с CUDA, open_clip, ultralytics — около 5 ГБ"
+            sed 's/^/    /' <<< "$bad"
+            "$dir/.venv/bin/python" -m pip install -r "$dir/requirements-models.txt"
+        else
+            ok "Python-пакеты нейросетей уже есть"
+        fi
+    else
+        warn "в этой версии Cut Movie нет requirements-models.txt — обновите проект (пункт $(num cutmovie_update))"
+    fi
+    if "$dir/.venv/bin/python" -c 'import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)' >/dev/null 2>&1; then
+        ok "torch видит видеокарту: $("$dir/.venv/bin/python" -c 'import torch; print(torch.cuda.get_device_name(0))' 2>/dev/null)"
+    elif cm_has_modules torch; then
+        warn "torch не видит видеокарту — CLIP и YOLO будут считать на CPU (драйвер загружен? nvidia-smi)"
+    fi
+
+    # VLM: Ollama + vision-модель (веса CLIP/YOLO скачаются при первом анализе в data/models)
+    install_ollama
+    if ! cm_ollama_up; then
+        sudo systemctl enable --now ollama.service 2>/dev/null || true
+        local i
+        for i in 1 2 3 4 5 6 7 8 9 10; do cm_ollama_up && break; sleep 1; done
+    fi
+    if ! cm_ollama_up; then
+        warn "Ollama не отвечает — vision-модель не скачана (проверьте: systemctl status ollama)"
+    elif cm_ollama_has; then
+        ok "vision-модель $CUTMOVIE_VLM_MODEL уже есть"
+    else
+        echo "  Скачиваю vision-модель $CUTMOVIE_VLM_MODEL (~6 ГБ) ..."
+        ollama pull "$CUTMOVIE_VLM_MODEL" || warn "не удалось скачать $CUTMOVIE_VLM_MODEL"
+    fi
+    [[ -x $CUTMOVIE_LAUNCHER ]] || write_cutmovie_launcher
+    NOTES+=("Cut Movie: нейросети включаются галочками в правой колонке, панель «Анализ моделями».")
+    cutmovie_check
+}
+
+# Скачивает свежую информацию с GitHub (сам код не меняет)
+cm_fetch() {
+    if ! git -C "$CUTMOVIE_DIR" fetch --quiet origin; then
+        warn "не удалось связаться с GitHub ($CUTMOVIE_REPO) — проверьте интернет"
+        return 1
+    fi
+    if ! git -C "$CUTMOVIE_DIR" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
+        warn "у ветки нет связанной ветки на GitHub — переустановите пунктом $(num cutmovie)"
+        return 1
+    fi
+}
+
+# Изменённые вручную файлы проекта (data/, .venv/ и т.п. в .gitignore — не считаются)
+cm_dirty() { git -C "$CUTMOVIE_DIR" status --porcelain --untracked-files=no 2>/dev/null; }
+
+# 16. Есть ли на GitHub что-то новее установленного
+cutmovie_updates() {
+    local dir="$CUTMOVIE_DIR" behind ahead dirty
+    step "Cut Movie: проверка обновлений на GitHub"
+    if [[ ! -d $dir/.git ]]; then
+        warn "Cut Movie не установлен — пункт $(num cutmovie)"
+        return 0
+    fi
+    cm_fetch || return 0
+    echo "  Установлено: $(git -C "$dir" log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M')"
+    behind="$(git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
+    ahead="$(git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
+    if (( behind == 0 )); then
+        ok "обновлений нет — установлена последняя версия"
+    else
+        warn "на GitHub новых изменений: $behind"
+        git -C "$dir" log --format='    %h  %cd  %s' --date=short 'HEAD..@{u}' | head -n 20
+        (( behind <= 20 )) || echo "    … и ещё $((behind - 20))"
+        if git -C "$dir" diff --name-only HEAD '@{u}' | grep -qx 'requirements.txt'; then
+            echo "  Изменились Python-зависимости — пункт $(num cutmovie_update) их доустановит."
+        fi
+        echo "  Установить — пункт $(num cutmovie_update)"
+    fi
+    dirty="$(cm_dirty)"
+    if [[ -n $dirty ]]; then
+        warn "файлы проекта изменены вручную — пункт $(num cutmovie_update) не обновит, пока они есть:"
+        sed 's/^/    /' <<< "$dirty"
+    fi
+    (( ahead == 0 )) || warn "локальных коммитов, которых нет на GitHub: $ahead"
+}
+
+# 17. Установка обновлений с GitHub
+cutmovie_update() {
+    local dir="$CUTMOVIE_DIR" old behind dirty bad port
+    step "Cut Movie: установка обновлений"
+    if [[ ! -d $dir/.git ]]; then
+        warn "Cut Movie не установлен — пункт $(num cutmovie)"
+        return 0
+    fi
+    cm_fetch || return 0
+    dirty="$(cm_dirty)"
+    if [[ -n $dirty ]]; then
+        warn "файлы проекта изменены вручную — обновление остановлено, чтобы их не потерять:"
+        sed 's/^/    /' <<< "$dirty"
+        echo "  Отменить изменения: git -C '$dir' checkout -- .   и снова пункт $(num cutmovie_update)"
+        return 0
+    fi
+    old="$(git -C "$dir" rev-parse --short HEAD)"
+    behind="$(git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
+    if (( behind == 0 )); then
+        ok "обновлений нет ($(cm_version))"
+    elif git -C "$dir" merge --ff-only --quiet '@{u}'; then
+        ok "обновлено: $old → $(cm_version)"
+        git -C "$dir" log --format='    %h  %cd  %s' --date=short "$old..HEAD" | head -n 20
+    else
+        warn "не удалось обновить: версия на компьютере разошлась с GitHub."
+        echo "  Посмотреть: git -C '$dir' status"
+        return 0
+    fi
+
+    bad="$(cm_pip_mismatch)"
+    if [[ -n $bad ]]; then
+        echo "  Обновляю Python-пакеты:"; sed 's/^/    /' <<< "$bad"
+        "$dir/.venv/bin/python" -m pip install -r "$dir/requirements.txt"
+    else
+        ok "Python-пакеты актуальны"
+    fi
+    if cm_has_modules torch && [[ -f $dir/requirements-models.txt ]]; then
+        bad="$(cm_pip_mismatch requirements-models.txt)"
+        if [[ -n $bad ]]; then
+            echo "  Обновляю пакеты нейросетей:"; sed 's/^/    /' <<< "$bad"
+            "$dir/.venv/bin/python" -m pip install -r "$dir/requirements-models.txt"
+        fi
+    elif [[ -f $dir/requirements-models.txt ]]; then
+        echo "  Нейросети для анализа (CLIP, YOLO, VLM) не установлены — пункт $(num cutmovie_deps)"
+    fi
+    write_cutmovie_launcher
+
+    port="$(cm_running_port)"
+    if [[ -n $port ]] && (( behind > 0 )); then
+        warn "Cut Movie сейчас запущен (порт $port) со старой версией — остановите его (Ctrl+C) и запустите снова, пункт $(num cutmovie_run)"
+    fi
+}
+
+# Порт Cut Movie в firewalld — открываем только на время работы (без --permanent)
+CM_FW_PORT=""
+open_cutmovie_port() {
+    CM_FW_PORT=""
+    systemctl is-active -q firewalld 2>/dev/null || return 0
+    if sudo firewall-cmd --query-port="$1/tcp" >/dev/null 2>&1; then return 0; fi
+    if sudo firewall-cmd --add-port="$1/tcp" >/dev/null; then
+        CM_FW_PORT=$1
+        ok "порт $1/tcp открыт в firewalld до остановки Cut Movie"
+    else
+        warn "не удалось открыть порт $1/tcp в firewalld — с других устройств может не открыться"
+    fi
+}
+
+close_cutmovie_port() {
+    [[ -n $CM_FW_PORT ]] || return 0
+    sudo firewall-cmd --remove-port="$CM_FW_PORT/tcp" >/dev/null 2>&1 || true
+    CM_FW_PORT=""
+}
+
+# Свободный порт для запуска (или «уже запущен») → CM_STATE, CM_PORT
+cm_pick_port() {
+    local info
+    CM_STATE=""; CM_PORT=""
+    if [[ ! -x $CUTMOVIE_LAUNCHER || ! -x $CUTMOVIE_DIR/.venv/bin/uvicorn ]]; then
+        warn "Cut Movie ещё не установлен — выберите пункт $(num cutmovie)"
+        return 1
+    fi
+    info="$("$CUTMOVIE_LAUNCHER" --print-port)" || return 1
+    read -r CM_STATE CM_PORT <<< "$info"
+    [[ -n $CM_PORT ]]
+}
+
+# 18. Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню
+start_cutmovie() {
+    cm_pick_port || return 0
+    if [[ $CM_STATE == running ]]; then
+        step "Cut Movie уже работает"
+        "$CUTMOVIE_LAUNCHER" || true   # покажет ссылки и откроет браузер
+        return 0
+    fi
+    step "Запуск Cut Movie (Ctrl+C — остановить и вернуться в меню)"
+    open_cutmovie_port "$CM_PORT"
+    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил Cut Movie, но не этот скрипт
+    trap ':' INT
+    CUTMOVIE_LISTEN=0.0.0.0 CUTMOVIE_PORT="$CM_PORT" "$CUTMOVIE_LAUNCHER" || true
+    trap - INT
+    close_cutmovie_port
+    echo
+    ok "Cut Movie остановлен"
+}
+
+# Фоновый запуск — когда вместе с Cut Movie выбран запуск ComfyUI или Strata (5/6/20 + 18)
+CUTMOVIE_BG_PID=""
+start_cutmovie_bg() {
+    local log="$HOME/.cache/cut-movie.log"
+    cm_pick_port || return 0
+    if [[ $CM_STATE == running ]]; then
+        step "Cut Movie уже работает"
+        "$CUTMOVIE_LAUNCHER" || true
+        return 0
+    fi
+    mkdir -p "$(dirname "$log")"
+    step "Cut Movie запускается в фоне (лог: $log)"
+    open_cutmovie_port "$CM_PORT"
+    CUTMOVIE_LISTEN=0.0.0.0 CUTMOVIE_PORT="$CM_PORT" "$CUTMOVIE_LAUNCHER" >"$log" 2>&1 &
+    CUTMOVIE_BG_PID=$!
+    sleep 2
+    if kill -0 "$CUTMOVIE_BG_PID" 2>/dev/null; then
+        grep -vE '^(INFO|WARNING|ERROR|DEBUG):' "$log" | sed 's/^/  /' || true
+        ok "Cut Movie работает в фоне; остановится вместе с основным сервером"
+    else
+        warn "Cut Movie не запустился:"; tail -n 5 "$log" >&2 || true
+        CUTMOVIE_BG_PID=""
+        close_cutmovie_port
+    fi
+}
+
+stop_cutmovie_bg() {
+    [[ -n $CUTMOVIE_BG_PID ]] || return 0
+    kill "$CUTMOVIE_BG_PID" 2>/dev/null || true
+    wait "$CUTMOVIE_BG_PID" 2>/dev/null || true
+    CUTMOVIE_BG_PID=""
+    close_cutmovie_port
+    ok "Cut Movie остановлен"
+}
+
+# --- 19/20. Strata (github.com/architectds/Strata) ----------------------------
+# Большая модель Qwen3.8-Flash-Next (125B MoE) на одной видеокарте: веб-чат + API OpenAI/Anthropic.
+# Установщик проекта (setup.sh → setup.py) сам ставит Python-окружение, движок и модель (~70–120 ГБ);
+# модели лежат в Strata-data рядом с папкой проекта. Его порт по умолчанию 8080 занят llama-server,
+# поэтому Strata запускается с STRATA_PORT (8090), а если он занят — со следующим свободным.
+
+# Установлена ли хотя бы одна модель (setup.py пишет strata-<модель>.json)
+strata_models() {
+    local f
+    for f in "$STRATA_DIR"/strata-*.json; do
+        [[ -f $f && $f != *.shared-settings.json ]] && basename "$f" .json | sed 's/^strata-//'
+    done
+}
+
+# Порт, на котором Strata уже работает (пусто — не запущена)
+strata_running_port() {
+    local p
+    for (( p = STRATA_PORT; p <= STRATA_PORT + 20; p++ )); do
+        if curl -fs --max-time 2 "http://127.0.0.1:$p/health" 2>/dev/null | grep -q '"max_context"'; then
+            echo "$p"; return 0
+        fi
+    done
+    return 0
+}
+
+# Первый свободный порт от STRATA_PORT (порты других программ установщика пропускаются)
+strata_free_port() {
+    local p reserved=" $CUTMOVIE_RESERVED_PORTS "
+    for (( p = STRATA_PORT; p <= STRATA_PORT + 20; p++ )); do
+        [[ $reserved == *" $p "* ]] && continue
+        [[ -n $(ss -Htln "sport = :$p" 2>/dev/null) ]] && continue
+        echo "$p"; return 0
+    done
+    return 1
+}
+
+# Ссылки: внутренняя (этот компьютер) и внешняя (другие устройства в локальной сети)
+strata_links() {   # strata_links ПОРТ 1|0(доступ из сети)
+    local ip any=0
+    echo "  Внутренний адрес (этот компьютер):  http://127.0.0.1:$1"
+    if [[ $2 == 1 ]]; then
+        for ip in $(lan_ips); do
+            echo "  Внешний адрес (локальная сеть):     http://$ip:$1"
+            any=1
+        done
+        (( any == 1 )) || echo "  Внешний адрес: IP в локальной сети не найден (нет сети?)"
+        if systemctl is-active -q avahi-daemon 2>/dev/null; then
+            echo "  или по имени:                       http://${HOSTNAME%%.*}.local:$1"
+        fi
+        echo "  API для приложений: http://<адрес>:$1/v1  (OpenAI), /v1/messages (Anthropic)"
+    else
+        echo "  Внешний адрес: закрыт — Strata слушает только этот компьютер; остановите её и запустите пунктом $(num strata_run)"
+    fi
+}
+
+# Порт Strata в firewalld — только на время работы (без --permanent)
+STRATA_FW_PORT=""
+open_strata_port() {
+    STRATA_FW_PORT=""
+    systemctl is-active -q firewalld 2>/dev/null || return 0
+    if sudo firewall-cmd --query-port="$1/tcp" >/dev/null 2>&1; then return 0; fi
+    if sudo firewall-cmd --add-port="$1/tcp" >/dev/null; then
+        STRATA_FW_PORT=$1
+        ok "порт $1/tcp открыт в firewalld до остановки Strata"
+    else
+        warn "не удалось открыть порт $1/tcp в firewalld — с других устройств может не открыться"
+    fi
+}
+
+close_strata_port() {
+    [[ -n $STRATA_FW_PORT ]] || return 0
+    sudo firewall-cmd --remove-port="$STRATA_FW_PORT/tcp" >/dev/null 2>&1 || true
+    STRATA_FW_PORT=""
+}
+
+# 19. Установка
+install_strata() {
+    local dir="$STRATA_DIR" free_gb args=() models
+    step "Strata → $dir"
+
+    if ! nvidia-smi -L >/dev/null 2>&1; then
+        warn "драйвер NVIDIA не работает (nvidia-smi) — Strata нужен драйвер 580+: пункт 2 и перезагрузка"
+    fi
+    local p pkgs=()
+    for p in git curl python3 python3-pip iproute; do
+        rpm -q "$p" >/dev/null 2>&1 || pkgs+=("$p")
+    done
+    if (( ${#pkgs[@]} > 0 )); then
+        echo "  Устанавливаю: ${pkgs[*]}"
+        sudo dnf install -y "${pkgs[@]}"
+    fi
+
+    # Модели — 70–120 ГБ в Strata-data рядом с папкой проекта (проверяем перед первой установкой)
+    mkdir -p "$(dirname "$dir")"
+    models="$(strata_models | paste -sd ' ' -)"
+    free_gb="$(df -Pk "$(dirname "$dir")" | awk 'NR==2 {print int($4 / 1048576)}')"
+    if [[ -n $models ]]; then
+        :
+    elif [[ -n $free_gb ]] && (( free_gb < STRATA_MIN_FREE_GB )); then
+        warn "на диске с $(dirname "$dir") свободно ${free_gb} ГБ, а модели Strata занимают 70–120 ГБ"
+        ask_yes "Всё равно продолжить?" 0 || return 0
+    else
+        ok "место на диске: ${free_gb:-?} ГБ свободно"
+    fi
+
+    clone_or_update "$STRATA_REPO" "$dir"
+    chmod +x "$dir/setup.sh" "$dir/update.sh" 2>/dev/null || true
+
+    # Общие параметры установщика Strata: свой порт (8080 у llama-server), без запуска модели
+    args=(--port "$STRATA_PORT" --no-start)
+    [[ $STRATA_BUILD == 1 ]] && args+=(--build)
+    [[ -t 0 ]] || args+=(--yes)
+
+    if [[ -z $models ]]; then
+        echo
+        echo "  Установщик Strata задаст несколько вопросов: модель и размер, контекст, картинки."
+        echo "  Enter — рекомендуемый ответ (он сам предложит модель под объём RAM)."
+        echo "  Затем скачается модель (~70 ГБ). Если загрузка прервётся — запустите пункт $(num strata) снова."
+        (cd "$dir" && ./setup.sh --setup "${args[@]}")
+    else
+        ok "уже установлено: $models"
+        echo "  Обновляю Strata (движок, Python-пакеты; модели не трогаются) ..."
+        (cd "$dir" && ./update.sh) || warn "обновление Strata не удалось — причина выше"
+        if ask_yes "Установить ещё одну модель или изменить настройки?" 0; then
+            (cd "$dir" && ./setup.sh --setup "${args[@]}")
+        fi
+    fi
+
+    models="$(strata_models | paste -sd ' ' -)"
+    if [[ -n $models ]]; then
+        ok "Strata установлена: $models. Запуск — пункт $(num strata_run)"
+        NOTES+=("Strata: запуск — пункт $(num strata_run) (порт ${STRATA_PORT}+). Модели — в $(dirname "$dir")/Strata-data.")
+    else
+        warn "модель Strata не установлена — запустите пункт $(num strata) ещё раз (загрузка продолжится)"
+    fi
+}
+
+# 20. Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню
+start_strata() {
+    local dir="$STRATA_DIR" port args=()
+    if ! step_installed strata; then
+        warn "Strata ещё не установлена — выберите пункт $(num strata)"
+        return 0
+    fi
+    port="$(strata_running_port)"
+    if [[ -n $port ]]; then
+        step "Strata уже работает (порт $port)"
+        local lan=0
+        ss -Htln "sport = :$port" 2>/dev/null | awk '{print $4}' | grep -qvE '^(127\.|\[::1\]|::1)' && lan=1
+        strata_links "$port" "$lan"
+        return 0
+    fi
+    if ! port="$(strata_free_port)"; then
+        warn "нет свободного порта в диапазоне $STRATA_PORT–$((STRATA_PORT + 20))"
+        return 0
+    fi
+
+    step "Запуск Strata (Ctrl+C — остановить и вернуться в меню)"
+    [[ $port == "$STRATA_PORT" ]] || echo "  Порт $STRATA_PORT занят — использую $port"
+    open_strata_port "$port"
+    echo
+    strata_links "$port" 1
+    echo
+    echo "  Модель загружается 1–3 минуты: компьютер может подтормаживать — это нормально."
+    echo "  Ссылки заработают, когда Strata напишет «ready». Ключа доступа нет: в локальной сети"
+    echo "  ей может пользоваться любой (задать ключ: STRATA_API_KEY=секрет перед запуском скрипта)."
+    echo
+
+    # --host 0.0.0.0: доступ из сети (setup.py запомнит это в настройках модели)
+    args=(--port "$port" --host 0.0.0.0)
+    [[ -n $STRATA_API_KEY ]] && args+=(--api-key "$STRATA_API_KEY")
+    [[ $STRATA_BUILD == 1 ]] && args+=(--build)
+    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил Strata, но не этот скрипт
+    trap ':' INT
+    (cd "$dir" && exec ./setup.sh "${args[@]}") || true
+    trap - INT
+    close_strata_port
+    echo
+    ok "Strata остановлена"
+}
+
+# --- Обновление самого скрипта (github.com/obotkov/rtx_fedora) -------------------
+# Скрипт живёт в git-клоне репозитория: обновление — git pull и перезапуск меню.
+# Если скрипт скопирован файлом, пункт скачивает репозиторий в SCRIPT_HOME (~/rtx_fedora).
+self_is_clone() {
+    [[ -d $SCRIPT_DIR/.git ]] && git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null | grep -q 'rtx_fedora'
+}
+self_version() { git -C "$SCRIPT_DIR" log -1 --format='%h от %cd' --date=short 2>/dev/null || echo "?"; }
+
+# При запуске меню: тихо узнаём, есть ли новая версия (не дольше 5 с; без сети — молча)
+SELF_BEHIND=""
+self_check_quiet() {
+    SELF_BEHIND=""
+    command -v git >/dev/null 2>&1 && self_is_clone || return 0
+    timeout 5 git -C "$SCRIPT_DIR" fetch -q origin >/dev/null 2>&1 || return 0
+    SELF_BEHIND="$(git -C "$SCRIPT_DIR" rev-list --count 'HEAD..@{u}' 2>/dev/null || true)"
+}
+
+# Обновляет скрипт; в SELF_NEW — путь к новой версии для перезапуска (пусто — перезапуск не нужен)
+SELF_NEW=""
+update_self() {
+    local old behind dirty
+    SELF_NEW=""
+    step "Обновление скрипта с GitHub ($SCRIPT_REPO)"
+    command -v git >/dev/null 2>&1 || sudo dnf install -y git
+    if ! self_is_clone; then
+        warn "этот скрипт скопирован файлом, а не скачан через git — скачиваю репозиторий в $SCRIPT_HOME"
+        if [[ -d $SCRIPT_HOME/.git ]]; then
+            git -C "$SCRIPT_HOME" pull --ff-only || { warn "не удалось обновить $SCRIPT_HOME"; return 0; }
+        else
+            git clone "$SCRIPT_REPO" "$SCRIPT_HOME" || { warn "не удалось скачать $SCRIPT_REPO"; return 0; }
+        fi
+        chmod +x "$SCRIPT_HOME"/*.sh "$SCRIPT_HOME"/monitoring/*.sh 2>/dev/null || true
+        ok "скрипт скачан: $SCRIPT_HOME — дальше запускайте его оттуда:"
+        echo "    $SCRIPT_HOME/fedora-rtx5080-setup.sh"
+        SELF_NEW="$SCRIPT_HOME/fedora-rtx5080-setup.sh"
+        return 0
+    fi
+    if ! git -C "$SCRIPT_DIR" fetch -q origin; then
+        warn "не удалось связаться с GitHub — проверьте интернет"
+        return 0
+    fi
+    behind="$(git -C "$SCRIPT_DIR" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
+    if (( behind == 0 )); then
+        ok "уже последняя версия ($(self_version))"
+        SELF_BEHIND=0
+        return 0
+    fi
+    echo "  Новое на GitHub ($behind):"
+    git -C "$SCRIPT_DIR" log --format='    %h  %cd  %s' --date=short 'HEAD..@{u}' | head -n 20
+    dirty="$(git -C "$SCRIPT_DIR" status --porcelain --untracked-files=no)"
+    if [[ -n $dirty ]]; then
+        warn "файлы скрипта изменены вручную — обновление остановлено, чтобы их не потерять:"
+        sed 's/^/    /' <<< "$dirty"
+        echo "  Отменить изменения: git -C '$SCRIPT_DIR' checkout -- .   и снова этот пункт"
+        return 0
+    fi
+    old="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD)"
+    if ! git -C "$SCRIPT_DIR" merge --ff-only --quiet '@{u}'; then
+        warn "не удалось обновить: версия на компьютере разошлась с GitHub (git -C '$SCRIPT_DIR' status)"
+        return 0
+    fi
+    chmod +x "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR"/monitoring/*.sh 2>/dev/null || true
+    ok "скрипт обновлён: $old → $(self_version)"
+    SELF_BEHIND=0
+    SELF_NEW="$SCRIPT_PATH"
+}
+
+# --- Пункты меню ---------------------------------------------------------------
+# Порядок в меню (номер = позиция + 1)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run self_update)
+# Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 23 — всё по умолчанию
+MENU_EXIT=0
+
+# Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
+num() {
+    local i
+    for i in "${!MENU[@]}"; do
+        if [[ ${MENU[i]} == "$1" ]]; then echo $((i + 1)); return 0; fi
+    done
+    echo "?"
+}
+
+step_title() {
+    case $1 in
+        rpmfusion)   echo "RPM Fusion + обновление системы" ;;
+        nvidia)      echo "Драйвер NVIDIA (akmods, CUDA, suspend/resume)" ;;
+        power_limit) echo "Power limit GPU ${POWER_LIMIT_W} Вт — применить сейчас и при каждой загрузке" ;;
+        comfyui)     echo "ComfyUI → $DOCS_DIR/ComfyUI" ;;
+        comfy_local)
+            if step_installed comfyui; then
+                echo "▶ Запустить ComfyUI локально — Manager со всеми правами ($COMFY_URL)"
+            else
+                echo "▶ Запустить ComfyUI локально — сначала установите (пункт 4)"
+            fi ;;
+        comfy_lan)
+            if step_installed comfyui; then
+                local ip; ip="$(lan_ips | head -n1)"
+                echo "▶ Запустить ComfyUI для локальной сети (http://${ip:-<IP>}:${COMFY_PORT}) — Manager без Git URL и pip"
+            else
+                echo "▶ Запустить ComfyUI для локальной сети — сначала установите (пункт 4)"
+            fi ;;
+        llama)       echo "llama.cpp (CUDA, запасной вариант — Vulkan)" ;;
+        lmstudio)    echo "LM Studio (AppImage)" ;;
+        ollama)      echo "Ollama" ;;
+        monitoring)  echo "Мониторинг: VictoriaMetrics + Grafana" ;;
+        swap_add)    echo "Swap-файл: создать / изменить размер ($SWAP_FILE)" ;;
+        swap_remove) echo "Swap: удалить (сейчас: $(swap_summary))" ;;
+        deb_install) echo "Установить .deb-пакет (выбор файла; Ubuntu-контейнер или конвертация в rpm)" ;;
+        cutmovie_check)   echo "Cut Movie: проверить, каких пакетов не хватает" ;;
+        cutmovie)         echo "Cut Movie: установить (разбор и нарезка видео с дрона) → $CUTMOVIE_DIR" ;;
+        cutmovie_deps)    echo "Cut Movie: установить все нужные пакеты — и нейросети CLIP, YOLO, Ollama + $CUTMOVIE_VLM_MODEL (~11 ГБ)" ;;
+        cutmovie_updates)
+            if [[ -d $CUTMOVIE_DIR/.git ]]; then
+                echo "Cut Movie: проверить обновления на GitHub (сейчас: $(cm_version))"
+            else
+                echo "Cut Movie: проверить обновления на GitHub — сначала установите (пункт $(num cutmovie))"
+            fi ;;
+        cutmovie_update)  echo "Cut Movie: установить обновления" ;;
+        cutmovie_run)
+            if step_installed cutmovie; then
+                echo "▶ Запустить Cut Movie — ссылки для этого компьютера и для сети (порт $(cutmovie_port)+)"
+            else
+                echo "▶ Запустить Cut Movie — сначала установите (пункт $(num cutmovie))"
+            fi ;;
+        strata)           echo "Strata — Qwen3.8-Flash-Next 125B на видеокарте (модель 70–120 ГБ) → $STRATA_DIR" ;;
+        strata_run)
+            if step_installed strata; then
+                echo "▶ Запустить Strata — внутренний и внешний адрес для локальной сети (порт ${STRATA_PORT}+)"
+            else
+                echo "▶ Запустить Strata — сначала установите (пункт $(num strata))"
+            fi ;;
+        self_update)
+            if self_is_clone; then
+                if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
+                    echo "${c_yellow}Обновить этот скрипт с GitHub — есть новая версия (изменений: $SELF_BEHIND)${c_reset}"
+                else
+                    echo "Обновить этот скрипт с GitHub (сейчас: $(self_version))"
+                fi
+            else
+                echo "Обновить этот скрипт с GitHub (скопирован файлом — скачать в $SCRIPT_HOME)"
+            fi ;;
+    esac
+}
+
+step_installed() {
+    case $1 in
+        rpmfusion)   rpm -q rpmfusion-nonfree-release ;;
+        nvidia)      rpm -q akmod-nvidia ;;
+        power_limit) systemctl is-enabled nvidia-power-limit.service ;;
+        comfyui)     [[ -x $DOCS_DIR/ComfyUI/venv/bin/python ]] ;;
+        llama)       [[ -x $HOME/.local/bin/llama-server ]] ;;
+        lmstudio)    [[ -x $HOME/Applications/LM-Studio.AppImage ]] ;;
+        ollama)      command -v ollama ;;
+        monitoring)  systemctl is-enabled victoriametrics.service ;;
+        swap_add)    swap_active "$SWAP_FILE" ;;
+        cutmovie)    [[ -x $CUTMOVIE_DIR/.venv/bin/uvicorn && -x $CUTMOVIE_LAUNCHER ]] ;;
+        strata)      [[ -x $STRATA_DIR/.venv/bin/python && -n $(strata_models) ]] ;;
+        cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
+        *)           false ;;
+    esac >/dev/null 2>&1
+}
+
+# Пункты-действия: у них нет состояния «установлено»
+step_is_action() {
+    case $1 in
+        comfy_local|comfy_lan|swap_remove|deb_install) return 0 ;;
+        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|self_update) return 0 ;;
+    esac
+    return 1
+}
+
+# Пункты только для чтения: без подтверждения
+step_is_check() { [[ $1 == cutmovie_check || $1 == cutmovie_updates ]]; }
+
+# Пункты, которым не нужен sudo
+step_no_sudo() { [[ $1 == cutmovie_check || $1 == cutmovie_updates || $1 == cutmovie_update ]]; }
+
+# Желаемый порт Cut Movie (из его настроек, иначе CUTMOVIE_PORT)
+cutmovie_port() {
+    local p=""
+    [[ -r $CUTMOVIE_CONF ]] && p="$(sed -n 's/^CUTMOVIE_PORT=\([0-9]*\).*/\1/p' "$CUTMOVIE_CONF" | tail -n1)"
+    echo "${p:-$CUTMOVIE_PORT}"
+}
+
+# Входит ли пункт в «всё» (по переменным INSTALL_*)
+step_default() {
+    local var="INSTALL_${1^^}"
+    [[ ${!var:-0} == 1 ]]
+}
+
+run_step() {
+    case $1 in
+        rpmfusion)   install_rpmfusion ;;
+        nvidia)      install_nvidia ;;
+        power_limit) install_power_limit ;;
+        comfyui)     install_comfyui ;;
+        llama)       install_llama ;;
+        lmstudio)    install_lmstudio ;;
+        ollama)      install_ollama ;;
+        monitoring)  install_monitoring ;;
+        swap_add)    install_swap ;;
+        swap_remove) remove_swap ;;
+        deb_install) install_deb ;;
+        cutmovie)    install_cutmovie ;;
+        cutmovie_check)   cutmovie_check ;;
+        cutmovie_updates) cutmovie_updates ;;
+        cutmovie_update)  cutmovie_update ;;
+        cutmovie_deps)    cutmovie_deps ;;
+        strata)           install_strata ;;
+    esac
+}
+
+is_selected() {
+    local s
+    for s in ${SELECTED[@]+"${SELECTED[@]}"}; do [[ $s == "$1" ]] && return 0; done
+    return 1
+}
+
+# Разбирает выбор: «2 3», «4,5», «1-3», «12» (всё по умолчанию) → SELECTED
+parse_selection() {
+    local input="$1" tok i a b
+    SELECTED=()
+    for tok in ${input//,/ }; do
+        if [[ $tok =~ ^[0-9]+$ ]] && (( 10#$tok == MENU_ALL )); then
+            for i in "${MENU[@]}"; do step_default "$i" && SELECTED+=("$i"); done
+        elif [[ $tok =~ ^([0-9]+)-([0-9]+)$ ]]; then
+            a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+            (( a >= 1 && b <= ${#MENU[@]} && a <= b )) || return 1
+            for (( i = a; i <= b; i++ )); do SELECTED+=("${MENU[i-1]}"); done
+        elif [[ $tok =~ ^[0-9]+$ ]]; then
+            tok=$((10#$tok))
+            (( tok >= 1 && tok <= ${#MENU[@]} )) || return 1
+            SELECTED+=("${MENU[tok-1]}")
+        else
+            return 1
+        fi
+    done
+    (( ${#SELECTED[@]} > 0 ))
+}
+
+show_menu() {
+    local i name mark defaults=()
+    echo
+    echo "${c_blue}=== Fedora $FEDORA_VER + RTX 5080: установка ===${c_reset}"
+    if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
+        echo "${c_yellow}  Доступна новая версия скрипта — пункт $(num self_update)${c_reset}"
+    fi
+    echo
+    for i in "${!MENU[@]}"; do
+        name=${MENU[i]}
+        if step_is_action "$name"; then mark="   "
+        elif step_installed "$name"; then mark="${c_green}[✔]${c_reset}"
+        else mark="[ ]"
+        fi
+        step_default "$name" && defaults+=($((i + 1)))
+        printf '  %2d) %s %s\n' $((i + 1)) "$mark" "$(step_title "$name")"
+    done
+    echo
+    printf '  %2d) Всё по умолчанию (%s)\n' "$MENU_ALL" "${defaults[*]}"
+    printf '  %2d) Выход\n' "$MENU_EXIT"
+    echo
+    echo "  [✔] — уже установлено (повторный запуск обновит)."
+    echo "  Можно выбрать несколько: «2 3», «4,5», «1-3»."
+}
+
+# Встроенный ComfyUI-Manager: пакет, отдельные копии, режим для локальной сети.
+# prepare_comfy_manager <папка ComfyUI> install|local|lan
+prepare_comfy_manager() {
+    local dir="$1" mode="$2" py="$1/venv/bin/python" d bak cfg
+
+    # 1. Пакет comfyui-manager (из manager_requirements.txt) — без него --enable-manager не работает
+    if ! "$py" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("comfyui_manager") is None)'; then
+        if [[ -f $dir/manager_requirements.txt ]]; then
+            echo "  Ставлю ComfyUI-Manager…"
+            "$py" -m pip install -q -r "$dir/manager_requirements.txt" \
+                || warn "не удалось установить ComfyUI-Manager"
+        else
+            warn "в этой версии ComfyUI нет встроенного Manager — обновите ComfyUI (пункт 4)"
+        fi
+    fi
+
+    # 2. Отдельно установленная копия в custom_nodes: при встроенном Manager ComfyUI
+    #    её блокирует («Blocked by policy»), поэтому убираем в сторону (не удаляем)
+    shopt -s nullglob nocaseglob
+    for d in "$dir"/custom_nodes/*comfyui-manager*; do
+        [[ -d $d ]] || continue
+        mkdir -p "$dir/disabled_custom_nodes"
+        bak="$dir/disabled_custom_nodes/$(basename "$d")-$(date +%Y%m%d-%H%M%S)"
+        mv "$d" "$bak"
+        warn "отдельная копия Manager перенесена в ${bak} — используется встроенный"
+    done
+    shopt -u nullglob nocaseglob
+
+    # 3. Права Manager под режим запуска. Настройки читаются при старте ComfyUI,
+    #    поэтому пишем их перед каждым запуском (файл общий для обоих режимов).
+    #    personal_cloud — разрешает Manager установку nightly-версий, модели, «Update all»
+    #    и снапшоты, когда ComfyUI слушает сеть.
+    #    local — все права: security_level weak + установка по Git URL и через pip.
+    #    lan   — security_level normal, Git URL и pip запрещены (их нельзя давать всей сети).
+    local settings=()
+    case $mode in
+        local) settings=(network_mode=personal_cloud security_level=weak
+                         allow_git_url_install=true allow_pip_install=true) ;;
+        lan)   settings=(network_mode=personal_cloud security_level=normal
+                         allow_git_url_install=false allow_pip_install=false) ;;
+        *)     return 0 ;;
+    esac
+    cfg="$dir/user/__manager/config.ini"
+    "$py" - "$cfg" "${settings[@]}" <<'PY' || warn "не удалось записать $cfg"
+import configparser, os, sys
+path, pairs = sys.argv[1], [a.split("=", 1) for a in sys.argv[2:]]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+c = configparser.ConfigParser(strict=False, interpolation=None)
+c.read(path)
+if not c.has_section("default"):
+    c.add_section("default")
+changed = [f"{k} = {v}" for k, v in pairs if c["default"].get(k) != v]
+for k, v in pairs:
+    c["default"][k] = v
+if changed:
+    with open(path, "w") as f:
+        c.write(f)
+    print("  Manager: " + ", ".join(changed))
+PY
+}
+
+# IPv4-адреса компьютера в локальной сети
+lan_ips() { hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' || true; }
+
+# Открывает порт ComfyUI в firewalld (один раз; повторно ничего не делает)
+open_comfy_port() {
+    systemctl is-active -q firewalld 2>/dev/null || return 0
+    if sudo firewall-cmd --query-port="${COMFY_PORT}/tcp" >/dev/null 2>&1; then
+        return 0
+    fi
+    if sudo firewall-cmd --permanent --add-port="${COMFY_PORT}/tcp" >/dev/null \
+        && sudo firewall-cmd --reload >/dev/null; then
+        ok "порт ${COMFY_PORT}/tcp открыт в firewalld"
+    else
+        warn "не удалось открыть порт ${COMFY_PORT}/tcp в firewalld — с других компьютеров может не открыться"
+    fi
+}
+
+# Запуск ComfyUI в этом терминале; Ctrl+C останавливает его и возвращает в меню.
+# start_comfyui local — только этот компьютер, Manager со всеми правами
+# start_comfyui lan   — доступ из локальной сети, Manager без установки по Git URL и pip
+start_comfyui() {
+    local mode="${1:-lan}" dir="$DOCS_DIR/ComfyUI" ip bound listen
+    if [[ ! -x $dir/venv/bin/python ]]; then
+        warn "ComfyUI ещё не установлен — выберите пункт 4"
+        return 0
+    fi
+    if curl -fs -o /dev/null --max-time 2 "$COMFY_URL"; then
+        # Уже работает — права Manager задаются при старте, поэтому режим сменить на ходу нельзя
+        bound="$(ss -Htln "sport = :${COMFY_PORT}" 2>/dev/null | awk '{print $4}' | head -n1)"
+        if [[ $bound == 127.0.0.1:* || $bound == "[::1]:"* ]]; then
+            if [[ $mode == local ]]; then
+                ok "ComfyUI уже запущен локально — открываю браузер"
+                xdg-open "$COMFY_URL" >/dev/null 2>&1 || true
+            else
+                warn "ComfyUI уже запущен, но только для этого компьютера ($bound)."
+                warn "Остановите его (Ctrl+C в его окне) и выберите пункт 6 снова."
+            fi
+        elif [[ $mode == lan ]]; then
+            ok "ComfyUI уже запущен и доступен в сети:"
+            for ip in $(lan_ips); do echo "    http://${ip}:${COMFY_PORT}"; done
+            xdg-open "$COMFY_URL" >/dev/null 2>&1 || true
+        else
+            warn "ComfyUI уже запущен в режиме для сети ($bound) — Manager там с ограничениями."
+            warn "Остановите его (Ctrl+C в его окне) и выберите пункт 5 снова."
+        fi
+        return 0
+    fi
+    nvidia-smi -L >/dev/null 2>&1 \
+        || warn "nvidia-smi не отвечает — драйвер не загружен (нужна перезагрузка после пункта 2?)"
+
+    if [[ $mode == local ]]; then
+        listen=127.0.0.1
+        prepare_comfy_manager "$dir" local
+        step "Запуск ComfyUI локально, Manager со всеми правами (Ctrl+C — остановить и вернуться в меню)"
+        echo "  Адрес: $COMFY_URL (с других компьютеров недоступен)"
+        echo "  Manager: кнопка «Manager» на верхней панели; можно ставить ноды по Git URL и через pip."
+    else
+        listen="$COMFY_LISTEN"
+        open_comfy_port
+        prepare_comfy_manager "$dir" lan
+        step "Запуск ComfyUI для локальной сети (Ctrl+C — остановить и вернуться в меню)"
+        echo "  На этом компьютере:     $COMFY_URL"
+        for ip in $(lan_ips); do
+            echo "  С других компьютеров:   http://${ip}:${COMFY_PORT}"
+        done
+        echo "  Manager: ноды из каталога, модели, обновления. Git URL и pip — только в пункте 5."
+        warn "Пароля у ComfyUI нет — им (и Manager) сможет пользоваться любой в вашей сети."
+    fi
+    echo
+
+    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил ComfyUI, но не этот скрипт
+    trap ':' INT
+    (cd "$dir" && exec "$dir/venv/bin/python" main.py --enable-manager \
+        --listen "$listen" --port "$COMFY_PORT" --auto-launch) || true
+    trap - INT
+    echo
+    ok "ComfyUI остановлен"
+}
+
+# Зависимости между пунктами и подтверждение перед запуском
+prepare_selection() {
+    if { is_selected nvidia || is_selected cutmovie || is_selected cutmovie_deps; } \
+        && ! is_selected rpmfusion && ! step_installed rpmfusion; then
+        warn "Нужен RPM Fusion (драйвер NVIDIA / ffmpeg с NVENC) — добавляю пункт 1"
+        SELECTED=(rpmfusion "${SELECTED[@]}")
+    fi
+    local s only_checks=1
+    for s in "${SELECTED[@]}"; do step_is_check "$s" || only_checks=0; done
+    (( only_checks == 0 )) || return 0
+    echo
+    echo "  Будет выполнено:"
+    for s in "${RUN_ORDER[@]}"; do is_selected "$s" && echo "    • $(step_title "$s")"; done
+    ask_yes "Продолжить?" 1
+}
+
+# --- main ---------------------------------------------------------------------
+main() {
+    # Внутри пайплайна с tee set -e надо включить заново, иначе ошибки не остановят установку
+    set -Eeuo pipefail
+    set_err_trap
+    NOTES=(); NEED_REBOOT=0
+    local s need_sudo=0
+    for s in "${SELECTED[@]}"; do step_no_sudo "$s" || need_sudo=1; done
+    preflight "$need_sudo"
+
+    for s in "${RUN_ORDER[@]}"; do
+        # Только if, не «&&»: внутри «a && f» bash выполняет f без set -e
+        if is_selected "$s"; then run_step "$s"; fi
+    done
+
+    step "Готово"
+    local n
+    for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "  • $n"; done
+    if [[ $NEED_REBOOT == 1 ]]; then
+        echo
+        warn "Нужна перезагрузка, чтобы загрузился драйвер NVIDIA."
+        echo "  После неё проверьте: nvidia-smi   и   systemctl status nvidia-power-limit"
+        if ask_yes "Перезагрузить сейчас?" 0; then sudo systemctl reboot; fi
+    fi
+    return 0
+}
+
+# Запуск выбранного с записью в лог. Код выхода main — в LAST_RC.
+# Вызывать только отдельной командой: в «run_selected || …» bash отключит set -e
+# внутри установки и ошибки перестанут её останавливать.
+run_selected() {
+    set +e
+    trap - ERR   # иначе ловушка сработает на пайплайне и затрёт PIPESTATUS
+    main 2>&1 | tee -a "$LOG_FILE"
+    LAST_RC=${PIPESTATUS[0]}
+    set -e
+    set_err_trap
+    if (( LAST_RC != 0 )); then
+        echo "${c_red}Установка прервана из-за ошибки (код $LAST_RC). Лог: $LOG_FILE${c_reset}"
+    fi
+    return 0
+}
+
+# Выполняет SELECTED: установки (с подтверждением и логом), затем запуск ComfyUI, если выбран.
+# DID_RUN=1 — если что-то устанавливалось.
+do_selection() {
+    local comfy_mode="" cut_run=0 strata_run=0 s rest=()
+    if is_selected self_update; then
+        # Сначала обновляем сам скрипт; остальные пункты — уже в новой версии (номера могли измениться)
+        (( ${#SELECTED[@]} == 1 )) || warn "сначала обновляю скрипт — остальные пункты выберите снова в обновлённом меню"
+        LAST_RC=0; DID_RUN=1
+        update_self 2>&1 | tee -a "$LOG_FILE"
+        update_self_restart
+        return 0
+    fi
+    for s in "${SELECTED[@]}"; do
+        case $s in
+            comfy_local)  comfy_mode=local ;;
+            comfy_lan)    [[ $comfy_mode == local ]] || comfy_mode=lan ;;
+            cutmovie_run) cut_run=1 ;;
+            strata_run)   strata_run=1 ;;
+            *)            rest+=("$s") ;;
+        esac
+    done
+    if [[ -n $comfy_mode ]] && (( strata_run == 1 )); then
+        warn "Strata и ComfyUI обе занимают всю видеопамять — запускаю только Strata; ComfyUI — после её остановки"
+        comfy_mode=""
+    fi
+    if is_selected comfy_local && is_selected comfy_lan; then
+        warn "ComfyUI можно запустить только в одном режиме — запускаю локально (пункт 5)"
+    fi
+    SELECTED=(${rest[@]+"${rest[@]}"})
+    LAST_RC=0; DID_RUN=0
+    if (( ${#SELECTED[@]} > 0 )); then
+        if ! prepare_selection; then return 0; fi
+        DID_RUN=1
+        run_selected
+    fi
+    (( LAST_RC == 0 )) || return 0
+    # В этом окне работает один сервер (ComfyUI или Strata); Cut Movie при этом — в фоне на своём порту
+    if [[ -n $comfy_mode || $strata_run == 1 ]]; then
+        (( cut_run == 0 )) || start_cutmovie_bg
+        if (( strata_run == 1 )); then start_strata; else start_comfyui "$comfy_mode"; fi
+        stop_cutmovie_bg
+    elif (( cut_run == 1 )); then
+        start_cutmovie
+    fi
+}
+
+# После update_self (он шёл через tee, т.е. в подоболочке) — перезапуск новой версии, если она есть
+update_self_restart() {
+    local new=""
+    if self_is_clone && [[ -n $SELF_START_HEAD ]] \
+        && [[ $(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null) != "$SELF_START_HEAD" ]]; then
+        new="$SCRIPT_PATH"
+    elif ! self_is_clone && [[ -x $SCRIPT_HOME/fedora-rtx5080-setup.sh ]]; then
+        new="$SCRIPT_HOME/fedora-rtx5080-setup.sh"
+    fi
+    [[ -n $new ]] || return 0
+    if [[ $MENU_MODE == 1 ]]; then
+        echo
+        read -r -p "Enter — открыть меню новой версии: " _ || true
+        exec "$new"
+    fi
+}
+
+detect_env
+SELF_START_HEAD="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)"
+MENU_MODE=0
+SELECTED=()
+LAST_RC=0
+DID_RUN=0
+
+if (( $# > 0 )); then
+    # Пункты переданы аргументами — без меню
+    parse_selection "$*" || die "Не понял выбор: «$*». Пример: $0 2 3  или  $0 $MENU_ALL"
+    do_selection
+    exit "$LAST_RC"
+elif [[ -t 0 ]]; then
+    MENU_MODE=1
+    self_check_quiet
+    while true; do
+        show_menu
+        read -r -p "Выберите пункты: " choice || exit 0
+        if [[ ${choice//[[:space:]]/} == "$MENU_EXIT" ]]; then exit 0; fi
+        if ! parse_selection "$choice"; then
+            warn "Не понял «${choice}» — введите цифры пунктов, например: 2 3"
+            continue
+        fi
+        do_selection
+        if (( DID_RUN == 1 )); then
+            read -r -p "Enter — вернуться в меню, 0 — выход: " again || exit 0
+            if [[ ${again//[[:space:]]/} == 0 ]]; then exit 0; fi
+        fi
+    done
+else
+    # Без терминала (например, через ssh без tty) — выполняем «всё по умолчанию»
+    parse_selection "$MENU_ALL"
+    do_selection
+    exit "$LAST_RC"
+fi
