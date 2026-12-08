@@ -27,7 +27,10 @@
 #      порт 8000, а если занят — следующий свободный
 #  22. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
 #  23. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
-#  24. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  24. PolyStrata (github.com/simplexai-labs/PolyStrata): 14 моделей — GLM 5.3 Flash, DeepSeek V4 Flash,
+#      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata
+#  25. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
+#  26. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -38,16 +41,16 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 25           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 27           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 20 21        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 24           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 26           — обновить сам скрипт
 #      ./fedora-rtx5080-setup.sh 12           — остановить мониторинг
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 13
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 25 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 27 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -87,13 +90,18 @@ SCRIPT_REPO="${SCRIPT_REPO:-https://github.com/obotkov/rtx_fedora.git}"   # от
 SCRIPT_HOME="${SCRIPT_HOME:-$HOME/rtx_fedora}"   # куда скачать, если скрипт скопирован файлом
 # Порты программ этого установщика — Cut Movie их не занимает:
 # LM Studio 1234, Grafana 3000, llama-server 8080, ComfyUI 8188,
-# VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090
-CUTMOVIE_RESERVED_PORTS="1234 3000 8080 8090 8188 8428 9100 9835 11434"
+# VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090, PolyStrata 8120
+CUTMOVIE_RESERVED_PORTS="1234 3000 8080 8090 8120 8188 8428 9100 9835 11434"
 STRATA_REPO="${STRATA_REPO:-https://github.com/architectds/Strata.git}"
 STRATA_PORT="${STRATA_PORT:-8090}"             # у Strata по умолчанию 8080 — он занят llama-server
 STRATA_BUILD="${STRATA_BUILD:-0}"              # 1 — собрать движок форка из исходников (нужен CUDA Toolkit)
 STRATA_API_KEY="${STRATA_API_KEY:-}"           # ключ для доступа из сети (пусто — без ключа)
 STRATA_MIN_FREE_GB="${STRATA_MIN_FREE_GB:-90}" # модели занимают 70–120 ГБ
+POLYSTRATA_REPO="${POLYSTRATA_REPO:-https://github.com/simplexai-labs/PolyStrata.git}"
+POLYSTRATA_PORT="${POLYSTRATA_PORT:-8120}"     # у PolyStrata по умолчанию тоже 8080
+POLYSTRATA_BUILD="${POLYSTRATA_BUILD:-0}"
+POLYSTRATA_API_KEY="${POLYSTRATA_API_KEY:-$STRATA_API_KEY}"
+POLYSTRATA_MIN_FREE_GB="${POLYSTRATA_MIN_FREE_GB:-50}"   # модели от 11 до 181 ГБ
 
 LOG_FILE="${LOG_FILE:-$HOME/fedora-rtx5080-setup.log}"
 # ----------------------------------------------------------------------------
@@ -130,6 +138,7 @@ detect_env() {
     fi
     CUTMOVIE_DIR="${CUTMOVIE_DIR:-$DOCS_DIR/cut_movie}"
     STRATA_DIR="${STRATA_DIR:-$DOCS_DIR/Strata}"
+    POLYSTRATA_DIR="${POLYSTRATA_DIR:-$DOCS_DIR/PolyStrata}"
 }
 
 # --- sudo и общие настройки перед установкой -----------------------------------
@@ -1587,27 +1596,53 @@ stop_cutmovie_bg() {
     ok "Cut Movie остановлен"
 }
 
-# --- 19/20. Strata (github.com/architectds/Strata) ----------------------------
-# Большая модель Qwen3.8-Flash-Next (125B MoE) на одной видеокарте: веб-чат + API OpenAI/Anthropic.
-# Установщик проекта (setup.sh → setup.py) сам ставит Python-окружение, движок и модель (~70–120 ГБ);
-# модели лежат в Strata-data рядом с папкой проекта. Его порт по умолчанию 8080 занят llama-server,
-# поэтому Strata запускается с STRATA_PORT (8090), а если он занят — со следующим свободным.
+# --- Strata и PolyStrata: большие модели на одной видеокарте -----------------------
+#   Strata      github.com/architectds/Strata         Qwen3.8-Flash-Next 125B (модель 70–120 ГБ)
+#   PolyStrata  github.com/simplexai-labs/PolyStrata  14 моделей: Qwen3.8-Flash-Next на движке Strata,
+#               GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5, Flint и др. (11–181 ГБ)
+# Установщик проекта (setup.sh → setup.py) сам ставит Python-окружение, движок и модель; модели лежат
+# в Strata-data / PolyStrata-data рядом с папкой проекта. Их порт по умолчанию 8080 занят llama-server,
+# поэтому Strata запускается с STRATA_PORT (8090+), PolyStrata — с POLYSTRATA_PORT (8120+).
+# Обе забирают почти всю видеопамять: одновременно их (и ComfyUI) лучше не запускать.
 
-# Установлена ли хотя бы одна модель (setup.py пишет strata-<модель>.json)
-strata_models() {
+# Выбрать проект: llm_use strata|polystrata → переменные L_*
+llm_use() {
+    L_APP=$1
+    case $1 in
+        strata)
+            L_NAME=Strata; L_DIR=$STRATA_DIR; L_REPO=$STRATA_REPO; L_PORT=$STRATA_PORT
+            L_MIN_GB=$STRATA_MIN_FREE_GB; L_BUILD=$STRATA_BUILD; L_KEY=$STRATA_API_KEY
+            L_DATA=Strata-data; L_SIZE="~70 ГБ"; L_OTHER=polystrata ;;
+        polystrata)
+            L_NAME=PolyStrata; L_DIR=$POLYSTRATA_DIR; L_REPO=$POLYSTRATA_REPO; L_PORT=$POLYSTRATA_PORT
+            L_MIN_GB=$POLYSTRATA_MIN_FREE_GB; L_BUILD=$POLYSTRATA_BUILD; L_KEY=$POLYSTRATA_API_KEY
+            L_DATA=PolyStrata-data; L_SIZE="11–181 ГБ, смотря какая модель"; L_OTHER=strata ;;
+    esac
+    # Настройки моделей: в папке terminal/ (PolyStrata, новые версии Strata) или в корне (старые)
+    if [[ -f $L_DIR/terminal/setup.py ]]; then L_CFG=$L_DIR/terminal; else L_CFG=$L_DIR; fi
+}
+
+# Установленные модели (setup.py пишет strata-<модель>.json)
+llm_models() {
     local f
-    for f in "$STRATA_DIR"/strata-*.json; do
+    for f in "$L_CFG"/strata-*.json; do
         if [[ -f $f && $f != *.shared-settings.json ]]; then
             basename "$f" .json | sed 's/^strata-//'
         fi
     done
     return 0   # пустой список — не ошибка (иначе set -e + pipefail прерывают установку)
 }
+strata_models() { llm_use strata; llm_models; }
 
-# Порт, на котором Strata уже работает (пусто — не запущена)
-strata_running_port() {
+llm_installed() {   # llm_installed strata|polystrata
+    llm_use "$1"
+    [[ -f $L_DIR/setup.sh && -n $(llm_models) ]]
+}
+
+# Порт, на котором проект уже работает (пусто — не запущен)
+llm_running_port() {
     local p
-    for (( p = STRATA_PORT; p <= STRATA_PORT + 20; p++ )); do
+    for (( p = L_PORT; p <= L_PORT + 20; p++ )); do
         if curl -fs --max-time 2 "http://127.0.0.1:$p/health" 2>/dev/null | grep -q '"max_context"'; then
             echo "$p"; return 0
         fi
@@ -1615,11 +1650,11 @@ strata_running_port() {
     return 0
 }
 
-# Первый свободный порт от STRATA_PORT (порты других программ установщика пропускаются)
-strata_free_port() {
+# Первый свободный порт (порты других программ установщика пропускаются)
+llm_free_port() {
     local p reserved=" $CUTMOVIE_RESERVED_PORTS "
-    for (( p = STRATA_PORT; p <= STRATA_PORT + 20; p++ )); do
-        [[ $reserved == *" $p "* ]] && continue
+    for (( p = L_PORT; p <= L_PORT + 20; p++ )); do
+        [[ $reserved == *" $p "* && $p != "$L_PORT" ]] && continue
         [[ -n $(ss -Htln "sport = :$p" 2>/dev/null) ]] && continue
         echo "$p"; return 0
     done
@@ -1627,7 +1662,7 @@ strata_free_port() {
 }
 
 # Ссылки: внутренняя (этот компьютер) и внешняя (другие устройства в локальной сети)
-strata_links() {   # strata_links ПОРТ 1|0(доступ из сети)
+llm_links() {   # llm_links ПОРТ 1|0(доступ из сети)
     local ip any=0
     echo "  Внутренний адрес (этот компьютер):  http://127.0.0.1:$1"
     if [[ $2 == 1 ]]; then
@@ -1641,39 +1676,39 @@ strata_links() {   # strata_links ПОРТ 1|0(доступ из сети)
         fi
         echo "  API для приложений: http://<адрес>:$1/v1  (OpenAI), /v1/messages (Anthropic)"
     else
-        echo "  Внешний адрес: закрыт — Strata слушает только этот компьютер; остановите её и запустите пунктом $(num strata_run)"
+        echo "  Внешний адрес: закрыт — $L_NAME слушает только этот компьютер; остановите и запустите пунктом $(num "${L_APP}_run")"
     fi
 }
 
-# Порт Strata в firewalld — только на время работы (без --permanent)
-STRATA_FW_PORT=""
-open_strata_port() {
-    STRATA_FW_PORT=""
+# Порт в firewalld — только на время работы (без --permanent)
+LLM_FW_PORT=""
+open_llm_port() {
+    LLM_FW_PORT=""
     systemctl is-active -q firewalld 2>/dev/null || return 0
     if sudo firewall-cmd --query-port="$1/tcp" >/dev/null 2>&1; then return 0; fi
     if sudo firewall-cmd --add-port="$1/tcp" >/dev/null; then
-        STRATA_FW_PORT=$1
-        ok "порт $1/tcp открыт в firewalld до остановки Strata"
+        LLM_FW_PORT=$1
+        ok "порт $1/tcp открыт в firewalld до остановки $L_NAME"
     else
         warn "не удалось открыть порт $1/tcp в firewalld — с других устройств может не открыться"
     fi
 }
 
-close_strata_port() {
-    [[ -n $STRATA_FW_PORT ]] || return 0
-    sudo firewall-cmd --remove-port="$STRATA_FW_PORT/tcp" >/dev/null 2>&1 || true
-    STRATA_FW_PORT=""
+close_llm_port() {
+    [[ -n $LLM_FW_PORT ]] || return 0
+    sudo firewall-cmd --remove-port="$LLM_FW_PORT/tcp" >/dev/null 2>&1 || true
+    LLM_FW_PORT=""
 }
 
-# 19. Установка
-install_strata() {
-    local dir="$STRATA_DIR" free_gb args=() models
-    step "Strata → $dir"
+# Установка: install_llm strata|polystrata
+install_llm() {
+    llm_use "$1"
+    local dir="$L_DIR" free_gb args=() models p pkgs=()
+    step "$L_NAME → $dir"
 
     if ! nvidia-smi -L >/dev/null 2>&1; then
-        warn "драйвер NVIDIA не работает (nvidia-smi) — Strata нужен драйвер 580+: пункт 2 и перезагрузка"
+        warn "драйвер NVIDIA не работает (nvidia-smi) — $L_NAME нужен драйвер 580+: пункт $(num nvidia) и перезагрузка"
     fi
-    local p pkgs=()
     for p in git curl python3 python3-pip iproute; do
         rpm -q "$p" >/dev/null 2>&1 || pkgs+=("$p")
     done
@@ -1682,93 +1717,105 @@ install_strata() {
         sudo dnf install -y "${pkgs[@]}"
     fi
 
-    # Модели — 70–120 ГБ в Strata-data рядом с папкой проекта (проверяем перед первой установкой)
+    # Модели — в $L_DATA рядом с папкой проекта (место проверяем перед первой установкой)
     mkdir -p "$(dirname "$dir")"
-    models="$(strata_models | paste -sd ' ' -)"
+    models="$(llm_models | paste -sd ' ' -)"
     free_gb="$(df -Pk "$(dirname "$dir")" | awk 'NR==2 {print int($4 / 1048576)}')"
     if [[ -n $models ]]; then
         :
-    elif [[ -n $free_gb ]] && (( free_gb < STRATA_MIN_FREE_GB )); then
-        warn "на диске с $(dirname "$dir") свободно ${free_gb} ГБ, а модели Strata занимают 70–120 ГБ"
+    elif [[ -n $free_gb ]] && (( free_gb < L_MIN_GB )); then
+        warn "на диске с $(dirname "$dir") свободно ${free_gb} ГБ, а модели $L_NAME занимают $L_SIZE"
         ask_yes "Всё равно продолжить?" 0 || return 0
     else
         ok "место на диске: ${free_gb:-?} ГБ свободно"
     fi
 
-    clone_or_update "$STRATA_REPO" "$dir"
+    clone_or_update "$L_REPO" "$dir"
     chmod +x "$dir/setup.sh" "$dir/update.sh" 2>/dev/null || true
+    llm_use "$1"   # после клонирования могла появиться папка terminal/
 
-    # Общие параметры установщика Strata: свой порт (8080 у llama-server), без запуска модели
-    args=(--port "$STRATA_PORT" --no-start)
-    [[ $STRATA_BUILD == 1 ]] && args+=(--build)
+    # Общие параметры установщика: свой порт (8080 у llama-server), без запуска модели
+    args=(--port "$L_PORT" --no-start)
+    [[ $L_BUILD == 1 ]] && args+=(--build)
     [[ -t 0 ]] || args+=(--yes)
 
     if [[ -z $models ]]; then
         echo
-        echo "  Установщик Strata задаст несколько вопросов: модель и размер, контекст, картинки."
-        echo "  Enter — рекомендуемый ответ (он сам предложит модель под объём RAM)."
-        echo "  Затем скачается модель (~70 ГБ). Если загрузка прервётся — запустите пункт $(num strata) снова."
+        echo "  Установщик $L_NAME задаст несколько вопросов: модель и размер, контекст, картинки."
+        echo "  Enter — рекомендуемый ответ (он сам предложит модель под объём RAM и видеокарту)."
+        echo "  Затем скачается модель ($L_SIZE). Если загрузка прервётся — запустите пункт $(num "$L_APP") снова."
         (cd "$dir" && ./setup.sh --setup "${args[@]}")
     else
         ok "уже установлено: $models"
-        echo "  Обновляю Strata (движок, Python-пакеты; модели не трогаются) ..."
-        (cd "$dir" && ./update.sh) || warn "обновление Strata не удалось — причина выше"
+        echo "  Обновляю $L_NAME (движок, Python-пакеты; модели не трогаются) ..."
+        if [[ -x $dir/update.sh ]]; then
+            (cd "$dir" && ./update.sh) || warn "обновление $L_NAME не удалось — причина выше"
+        else
+            (cd "$dir" && ./setup.sh --update) || warn "обновление $L_NAME не удалось — причина выше"
+        fi
         if ask_yes "Установить ещё одну модель или изменить настройки?" 0; then
             (cd "$dir" && ./setup.sh --setup "${args[@]}")
         fi
     fi
 
-    models="$(strata_models | paste -sd ' ' -)"
+    models="$(llm_models | paste -sd ' ' -)"
     if [[ -n $models ]]; then
-        ok "Strata установлена: $models. Запуск — пункт $(num strata_run)"
-        NOTES+=("Strata: запуск — пункт $(num strata_run) (порт ${STRATA_PORT}+). Модели — в $(dirname "$dir")/Strata-data.")
+        ok "$L_NAME: установлено $models. Запуск — пункт $(num "${L_APP}_run")"
+        NOTES+=("$L_NAME: запуск — пункт $(num "${L_APP}_run") (порт ${L_PORT}+). Модели — в $(dirname "$dir")/$L_DATA.")
     else
-        warn "модель Strata не установлена — запустите пункт $(num strata) ещё раз (загрузка продолжится)"
+        warn "модель $L_NAME не установлена — запустите пункт $(num "$L_APP") ещё раз (загрузка продолжится)"
     fi
 }
 
-# 20. Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню
-start_strata() {
-    local dir="$STRATA_DIR" port args=()
-    if ! step_installed strata; then
-        warn "Strata ещё не установлена — выберите пункт $(num strata)"
+# Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню. start_llm strata|polystrata
+start_llm() {
+    local port args=() other
+    if ! llm_installed "$1"; then
+        warn "$L_NAME ещё не установлена — выберите пункт $(num "$L_APP")"
         return 0
     fi
-    port="$(strata_running_port)"
+    port="$(llm_running_port)"
     if [[ -n $port ]]; then
-        step "Strata уже работает (порт $port)"
+        step "$L_NAME уже работает (порт $port)"
         local lan=0
         ss -Htln "sport = :$port" 2>/dev/null | awk '{print $4}' | grep -qvE '^(127\.|\[::1\]|::1)' && lan=1
-        strata_links "$port" "$lan"
+        llm_links "$port" "$lan"
         return 0
     fi
-    if ! port="$(strata_free_port)"; then
-        warn "нет свободного порта в диапазоне $STRATA_PORT–$((STRATA_PORT + 20))"
+    # Вторая большая модель рядом не поместится в видеопамять
+    other=$L_OTHER
+    llm_use "$other"; port="$(llm_running_port)"; llm_use "$1"
+    if [[ -n $port ]]; then
+        warn "уже работает $([[ $other == strata ]] && echo Strata || echo PolyStrata) (порт $port) — вдвоём им не хватит видеопамяти; сначала остановите её (Ctrl+C в её окне)"
+        ask_yes "Всё равно запустить $L_NAME?" 0 || return 0
+    fi
+    if ! port="$(llm_free_port)"; then
+        warn "нет свободного порта в диапазоне $L_PORT–$((L_PORT + 20))"
         return 0
     fi
 
-    step "Запуск Strata (Ctrl+C — остановить и вернуться в меню)"
-    [[ $port == "$STRATA_PORT" ]] || echo "  Порт $STRATA_PORT занят — использую $port"
-    open_strata_port "$port"
+    step "Запуск $L_NAME (Ctrl+C — остановить и вернуться в меню)"
+    [[ $port == "$L_PORT" ]] || echo "  Порт $L_PORT занят — использую $port"
+    open_llm_port "$port"
     echo
-    strata_links "$port" 1
+    llm_links "$port" 1
     echo
     echo "  Модель загружается 1–3 минуты: компьютер может подтормаживать — это нормально."
-    echo "  Ссылки заработают, когда Strata напишет «ready». Ключа доступа нет: в локальной сети"
-    echo "  ей может пользоваться любой (задать ключ: STRATA_API_KEY=секрет перед запуском скрипта)."
+    echo "  Ссылки заработают, когда $L_NAME напишет «ready». Ключа доступа нет: в локальной сети"
+    echo "  ей может пользоваться любой (задать ключ: $(echo "$L_APP" | tr a-z A-Z)_API_KEY=секрет перед запуском скрипта)."
     echo
 
     # --host 0.0.0.0: доступ из сети (setup.py запомнит это в настройках модели)
     args=(--port "$port" --host 0.0.0.0)
-    [[ -n $STRATA_API_KEY ]] && args+=(--api-key "$STRATA_API_KEY")
-    [[ $STRATA_BUILD == 1 ]] && args+=(--build)
-    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил Strata, но не этот скрипт
+    [[ -n $L_KEY ]] && args+=(--api-key "$L_KEY")
+    [[ $L_BUILD == 1 ]] && args+=(--build)
+    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил сервер, но не этот скрипт
     trap ':' INT
-    (cd "$dir" && exec ./setup.sh "${args[@]}") || true
+    (cd "$L_DIR" && exec ./setup.sh "${args[@]}") || true
     trap - INT
-    close_strata_port
+    close_llm_port
     echo
-    ok "Strata остановлена"
+    ok "$L_NAME остановлена"
 }
 
 # --- Обновление самого скрипта (github.com/obotkov/rtx_fedora) -------------------
@@ -1840,10 +1887,10 @@ update_self() {
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 25 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 27 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -1911,6 +1958,13 @@ step_title() {
             else
                 echo "▶ Запустить Strata — сначала установите (пункт $(num strata))"
             fi ;;
+        polystrata)       echo "PolyStrata — 14 моделей (GLM 5.3, DeepSeek V4, Qwen3.6, Gemma 4 …; 11–181 ГБ) → $POLYSTRATA_DIR" ;;
+        polystrata_run)
+            if step_installed polystrata; then
+                echo "▶ Запустить PolyStrata — внутренний и внешний адрес для локальной сети (порт ${POLYSTRATA_PORT}+)"
+            else
+                echo "▶ Запустить PolyStrata — сначала установите (пункт $(num polystrata))"
+            fi ;;
         self_update)
             if self_is_clone; then
                 if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
@@ -1936,7 +1990,8 @@ step_installed() {
         monitoring)  monitoring_installed ;;
         swap_add)    swap_active "$SWAP_FILE" ;;
         cutmovie)    [[ -x $CUTMOVIE_DIR/.venv/bin/uvicorn && -x $CUTMOVIE_LAUNCHER ]] ;;
-        strata)      [[ -x $STRATA_DIR/.venv/bin/python && -n $(strata_models) ]] ;;
+        strata)      llm_installed strata ;;
+        polystrata)  llm_installed polystrata ;;
         cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
         *)           false ;;
     esac >/dev/null 2>&1
@@ -1946,7 +2001,7 @@ step_installed() {
 step_is_action() {
     case $1 in
         comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop) return 0 ;;
-        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|self_update) return 0 ;;
+        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|polystrata_run|self_update) return 0 ;;
     esac
     return 1
 }
@@ -1990,7 +2045,8 @@ run_step() {
         cutmovie_updates) cutmovie_updates ;;
         cutmovie_update)  cutmovie_update ;;
         cutmovie_deps)    cutmovie_deps ;;
-        strata)           install_strata ;;
+        strata)           install_llm strata ;;
+        polystrata)       install_llm polystrata ;;
     esac
 }
 
@@ -2249,7 +2305,7 @@ run_selected() {
 # Выполняет SELECTED: установки (с подтверждением и логом), затем запуск ComfyUI, если выбран.
 # DID_RUN=1 — если что-то устанавливалось.
 do_selection() {
-    local comfy_mode="" cut_run=0 strata_run=0 s rest=()
+    local comfy_mode="" cut_run=0 llm_run="" s rest=()
     if is_selected self_update; then
         # Сначала обновляем сам скрипт; остальные пункты — уже в новой версии (номера могли измениться)
         (( ${#SELECTED[@]} == 1 )) || warn "сначала обновляю скрипт — остальные пункты выберите снова в обновлённом меню"
@@ -2263,12 +2319,16 @@ do_selection() {
             comfy_local)  comfy_mode=local ;;
             comfy_lan)    [[ $comfy_mode == local ]] || comfy_mode=lan ;;
             cutmovie_run) cut_run=1 ;;
-            strata_run)   strata_run=1 ;;
+            strata_run)   [[ -n $llm_run ]] || llm_run=strata ;;
+            polystrata_run) llm_run=polystrata ;;
             *)            rest+=("$s") ;;
         esac
     done
-    if [[ -n $comfy_mode ]] && (( strata_run == 1 )); then
-        warn "Strata и ComfyUI обе занимают всю видеопамять — запускаю только Strata; ComfyUI — после её остановки"
+    if is_selected strata_run && is_selected polystrata_run; then
+        warn "Strata и PolyStrata вдвоём не поместятся в видеопамять — запускаю только PolyStrata"
+    fi
+    if [[ -n $comfy_mode && -n $llm_run ]]; then
+        warn "Strata/PolyStrata и ComfyUI занимают всю видеопамять — запускаю только $([[ $llm_run == strata ]] && echo Strata || echo PolyStrata); ComfyUI — после остановки"
         comfy_mode=""
     fi
     if is_selected comfy_local && is_selected comfy_lan; then
@@ -2283,9 +2343,9 @@ do_selection() {
     fi
     (( LAST_RC == 0 )) || return 0
     # В этом окне работает один сервер (ComfyUI или Strata); Cut Movie при этом — в фоне на своём порту
-    if [[ -n $comfy_mode || $strata_run == 1 ]]; then
+    if [[ -n $comfy_mode || -n $llm_run ]]; then
         (( cut_run == 0 )) || start_cutmovie_bg
-        if (( strata_run == 1 )); then start_strata; else start_comfyui "$comfy_mode"; fi
+        if [[ -n $llm_run ]]; then start_llm "$llm_run"; else start_comfyui "$comfy_mode"; fi
         stop_cutmovie_bg
     elif (( cut_run == 1 )); then
         start_cutmovie

@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (24). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (26). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -55,8 +55,10 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 21 | ▶ Запуск Cut Movie — ссылки для этого компьютера и для локальной сети |
 | 22 | Strata ([architectds/Strata](https://github.com/architectds/Strata)): Qwen3.8-Flash-Next 125B на одной видеокарте |
 | 23 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
-| 24 | Обновить этот скрипт с GitHub |
-| 25 | Всё по умолчанию (1 2 3 4 7 8) |
+| 24 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): 14 моделей — GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др. |
+| 25 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
+| 26 | Обновить этот скрипт с GitHub |
+| 27 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
@@ -75,6 +77,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 |---|---|
 | Cut Movie | 8000+ |
 | Strata | 8090+ (у самой Strata по умолчанию 8080 — он занят llama-server) |
+| PolyStrata | 8120+ (тоже 8080 по умолчанию) |
 | llama-server | 8080 |
 | ComfyUI | 8188 |
 | LM Studio | 1234 |
