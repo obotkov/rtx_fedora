@@ -11,27 +11,28 @@
 #   6. ▶ Запуск ComfyUI для локальной сети (порт 8188) — Manager без Git URL и pip
 #   7. llama.cpp, собранный под CUDA (sm_120), с откатом на Vulkan
 #   8. LM Studio (AppImage + ярлык в меню)
-#   9. Ollama (опционально)
-#  10. Мониторинг: установить / обновить VictoriaMetrics + Grafana (monitoring/setup-monitoring.sh)
-#  11. Мониторинг: запустить в фоне и включить автозапуск при загрузке
-#  12. Мониторинг: остановить и убрать из автозапуска
-#  13. Swap-файл: создать / изменить размер (размер спрашивается)
-#  14. Swap: удалить (файл, zram или раздел — на выбор из списка)
-#  15. Установка .deb-пакета: выбор файла, установка в Ubuntu-контейнер (distrobox) или через alien
-#  16. Cut Movie: проверить, каких пакетов не хватает (ничего не устанавливает)
-#  17. Cut Movie: установить (github.com/obotkov/drone_cut_mov → ~/Documents/cut_movie)
-#  18. Cut Movie: установить все нужные пакеты, включая нейросети (CLIP, YOLO, Ollama + VLM)
-#  19. Cut Movie: проверить обновления на GitHub
-#  20. Cut Movie: установить обновления
-#  21. ▶ Запуск Cut Movie: ссылки для этого компьютера и для других устройств в сети;
+#   9. Ollama — установить / обновить и показать адрес, где работает служба
+#  10. Ollama: запустить (с автозапуском) / остановить — смотря что сейчас
+#  11. Мониторинг: установить / обновить VictoriaMetrics + Grafana (monitoring/setup-monitoring.sh)
+#  12. Мониторинг: запустить в фоне и включить автозапуск при загрузке
+#  13. Мониторинг: остановить и убрать из автозапуска
+#  14. Swap-файл: создать / изменить размер (размер спрашивается)
+#  15. Swap: удалить (файл, zram или раздел — на выбор из списка)
+#  16. Установка .deb-пакета: выбор файла, установка в Ubuntu-контейнер (distrobox) или через alien
+#  17. Cut Movie: проверить, каких пакетов не хватает (ничего не устанавливает)
+#  18. Cut Movie: установить (github.com/obotkov/drone_cut_mov → ~/Documents/cut_movie)
+#  19. Cut Movie: установить все нужные пакеты, включая нейросети (CLIP, YOLO, Ollama + VLM)
+#  20. Cut Movie: проверить обновления на GitHub
+#  21. Cut Movie: установить обновления
+#  22. ▶ Запуск Cut Movie: ссылки для этого компьютера и для других устройств в сети;
 #      порт 8000, а если занят — следующий свободный
-#  22. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
-#  23. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
-#  24. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
+#  23. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
+#  24. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
+#  25. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
 #      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
-#  25. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
-#  26. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  26. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
+#  27. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -42,16 +43,17 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 27           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 28           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
-#      ./fedora-rtx5080-setup.sh 20 21        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 26           — обновить сам скрипт
-#      ./fedora-rtx5080-setup.sh 12           — остановить мониторинг
+#      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
+#      ./fedora-rtx5080-setup.sh 27           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
+#      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
-#      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 13
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 27 меню).
+#      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 28 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -498,6 +500,97 @@ install_ollama() {
     else
         curl -fsSL https://ollama.com/install.sh | sh
         ok "Ollama установлен (systemd: ollama.service)"
+    fi
+    if ! systemctl is-active -q ollama.service 2>/dev/null; then
+        sudo systemctl enable -q --now ollama.service 2>/dev/null || true
+    fi
+    ollama_wait
+    ollama_info
+}
+
+# Адрес службы: OLLAMA_HOST из её окружения (systemctl edit ollama), иначе 127.0.0.1:11434 → «хост порт»
+ollama_addr() {
+    local h
+    h="$(systemctl show ollama.service -p Environment --value 2>/dev/null | tr ' ' '\n' \
+        | sed -n 's/^"\{0,1\}OLLAMA_HOST=//p' | tr -d '"' | tail -n1 || true)"
+    h=${h#http://}; h=${h#https://}; h=${h%/}
+    [[ -n $h ]] || h=127.0.0.1:11434
+    [[ $h == *:* ]] || h="$h:11434"
+    echo "${h%:*} ${h##*:}"
+}
+
+# Версия запущенной Ollama (пусто — не отвечает)
+ollama_version() {
+    local port
+    read -r _ port <<< "$(ollama_addr)"
+    curl -fs --max-time 3 "http://127.0.0.1:$port/api/version" 2>/dev/null \
+        | python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true
+}
+
+# Служба только что запущена — ждём ответа до 15 с
+ollama_wait() {
+    local i
+    for i in $(seq 1 15); do
+        [[ -z $(ollama_version) ]] || return 0
+        sleep 1
+    done
+    return 0
+}
+
+# Где работает Ollama: адрес на этом компьютере и в локальной сети
+ollama_info() {
+    local host port ver ip
+    read -r host port <<< "$(ollama_addr)"
+    ver="$(ollama_version)"
+    if [[ -z $ver ]]; then
+        warn "Ollama не отвечает на 127.0.0.1:$port — запустить: пункт $(num ollama_toggle)"
+        return 0
+    fi
+    ok "Ollama $ver работает"
+    echo "  На этом компьютере:  http://127.0.0.1:$port"
+    if [[ $host == 0.0.0.0 || $host == "[::]" || -z $host ]]; then
+        for ip in $(lan_ips); do echo "  В локальной сети:    http://$ip:$port"; done
+        if systemctl is-active -q firewalld 2>/dev/null; then
+            echo "  Если с другого устройства не открывается — порт в firewalld:"
+            echo "    sudo firewall-cmd --permanent --add-port=$port/tcp && sudo firewall-cmd --reload"
+        fi
+    else
+        echo "  Из локальной сети:   закрыто (слушает $host). Открыть: sudo systemctl edit ollama →"
+        echo "                       [Service] Environment=OLLAMA_HOST=0.0.0.0, затем sudo systemctl restart ollama"
+    fi
+    echo "  API: /api (Ollama), /v1 (совместимый с OpenAI). Модели: ollama list, скачать: ollama pull <имя>"
+}
+
+# Запуск / остановка службы Ollama (с автозапуском при загрузке и без него)
+ollama_toggle() {
+    step "Ollama: запуск / остановка"
+    if ! command -v ollama >/dev/null 2>&1; then
+        warn "Ollama не установлена — пункт $(num ollama)"
+        return 0
+    fi
+    if systemctl is-active -q ollama.service 2>/dev/null; then
+        sudo systemctl disable -q --now ollama.service
+        if systemctl is-active -q ollama.service 2>/dev/null; then
+            warn "Ollama ещё работает: systemctl status ollama"
+        else
+            ok "Ollama остановлена и убрана из автозапуска — модели выгружены, видеопамять свободна"
+        fi
+    else
+        sudo systemctl enable -q --now ollama.service
+        ollama_wait
+        ollama_info
+        echo "  Автозапуск при загрузке включён"
+    fi
+}
+
+# Строка для меню: работает ли Ollama и где
+ollama_state() {
+    local host port
+    if systemctl is-active -q ollama.service 2>/dev/null; then
+        read -r host port <<< "$(ollama_addr)"
+        echo "работает: http://127.0.0.1:$port"
+    else
+        echo "остановлена"
     fi
 }
 
@@ -2048,10 +2141,10 @@ update_self() {
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 27 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 28 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -2084,7 +2177,20 @@ step_title() {
             fi ;;
         llama)       echo "llama.cpp (CUDA, запасной вариант — Vulkan)" ;;
         lmstudio)    echo "LM Studio (AppImage)" ;;
-        ollama)      echo "Ollama" ;;
+        ollama)
+            if command -v ollama >/dev/null 2>&1; then
+                echo "Ollama — установить / обновить, показать адрес ($(ollama_state))"
+            else
+                echo "Ollama — установить и показать адрес"
+            fi ;;
+        ollama_toggle)
+            if ! command -v ollama >/dev/null 2>&1; then
+                echo "Ollama: запустить / остановить — сначала установите (пункт $(num ollama))"
+            elif systemctl is-active -q ollama.service 2>/dev/null; then
+                echo "Ollama: остановить (сейчас $(ollama_state))"
+            else
+                echo "Ollama: запустить с автозапуском (сейчас остановлена)"
+            fi ;;
         monitoring)  echo "Мониторинг: установить / обновить VictoriaMetrics + Grafana" ;;
         monitoring_start)
             if monitoring_installed; then
@@ -2167,7 +2273,7 @@ step_installed() {
 # Пункты-действия: у них нет состояния «установлено»
 step_is_action() {
     case $1 in
-        comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop) return 0 ;;
+        comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop|ollama_toggle) return 0 ;;
         cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|polystrata_run|self_update) return 0 ;;
     esac
     return 1
@@ -2203,6 +2309,7 @@ run_step() {
         ollama)      install_ollama ;;
         monitoring)  install_monitoring ;;
         monitoring_start) monitoring_ctl start ;;
+        ollama_toggle)    ollama_toggle ;;
         monitoring_stop)  monitoring_ctl stop ;;
         swap_add)    install_swap ;;
         swap_remove) remove_swap ;;
