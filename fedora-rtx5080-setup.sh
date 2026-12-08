@@ -27,8 +27,9 @@
 #      порт 8000, а если занят — следующий свободный
 #  22. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
 #  23. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
-#  24. PolyStrata (github.com/simplexai-labs/PolyStrata): 14 моделей — GLM 5.3 Flash, DeepSeek V4 Flash,
-#      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata
+#  24. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
+#      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
+#      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
 #  25. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
 #  26. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
@@ -102,6 +103,11 @@ POLYSTRATA_PORT="${POLYSTRATA_PORT:-8120}"     # у PolyStrata по умолча
 POLYSTRATA_BUILD="${POLYSTRATA_BUILD:-0}"
 POLYSTRATA_API_KEY="${POLYSTRATA_API_KEY:-$STRATA_API_KEY}"
 POLYSTRATA_MIN_FREE_GB="${POLYSTRATA_MIN_FREE_GB:-50}"   # модели от 11 до 181 ГБ
+# Версия PolyStrata: latest — последний релиз (готовый движок скачивается, ничего не собирается),
+# тег (например v0.2.20-poly.10) — именно он, main — свежая ветка (движок собирается из исходников)
+POLYSTRATA_REF="${POLYSTRATA_REF:-latest}"
+POLYSTRATA_FAMILY="${POLYSTRATA_FAMILY:-}"     # сразу эта модель: qwen4, qwen36, glm, gemma4 … (пусто — спросит установщик)
+POLYSTRATA_BASINKV="${POLYSTRATA_BASINKV:-}"   # 1 — BasinKV (длинный контекст в малой видеопамяти), 0 — нет, пусто — спросить
 
 LOG_FILE="${LOG_FILE:-$HOME/fedora-rtx5080-setup.log}"
 # ----------------------------------------------------------------------------
@@ -1612,14 +1618,83 @@ llm_use() {
         strata)
             L_NAME=Strata; L_DIR=$STRATA_DIR; L_REPO=$STRATA_REPO; L_PORT=$STRATA_PORT
             L_MIN_GB=$STRATA_MIN_FREE_GB; L_BUILD=$STRATA_BUILD; L_KEY=$STRATA_API_KEY
-            L_DATA=Strata-data; L_SIZE="~70 ГБ"; L_OTHER=polystrata ;;
+            L_DATA=Strata-data; L_SIZE="~70 ГБ"; L_OTHER=polystrata; L_REF="" ;;
         polystrata)
             L_NAME=PolyStrata; L_DIR=$POLYSTRATA_DIR; L_REPO=$POLYSTRATA_REPO; L_PORT=$POLYSTRATA_PORT
             L_MIN_GB=$POLYSTRATA_MIN_FREE_GB; L_BUILD=$POLYSTRATA_BUILD; L_KEY=$POLYSTRATA_API_KEY
-            L_DATA=PolyStrata-data; L_SIZE="11–181 ГБ, смотря какая модель"; L_OTHER=strata ;;
+            L_DATA=PolyStrata-data; L_SIZE="11–181 ГБ, смотря какая модель"; L_OTHER=strata; L_REF=$POLYSTRATA_REF ;;
     esac
     # Настройки моделей: в папке terminal/ (PolyStrata, новые версии Strata) или в корне (старые)
     if [[ -f $L_DIR/terminal/setup.py ]]; then L_CFG=$L_DIR/terminal; else L_CFG=$L_DIR; fi
+}
+
+# Версия проекта: тег релиза, на котором стоит клон, иначе короткий хеш коммита
+llm_version() {
+    git -C "$L_DIR" describe --tags --exact-match 2>/dev/null \
+        || git -C "$L_DIR" rev-parse --short HEAD 2>/dev/null || echo "?"
+}
+llm_slug() { sed -E 's#^https?://github\.com/##; s#\.git$##' <<< "$L_REPO"; }
+
+# Какую версию ставить: тег последнего релиза (L_REF=latest), заданный тег или main
+llm_resolve_ref() {
+    local ref=$L_REF
+    if [[ $ref == latest ]]; then
+        ref="$(curl -fsSL --max-time 15 "https://api.github.com/repos/$(llm_slug)/releases/latest" 2>/dev/null \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin).get("tag_name", ""))' 2>/dev/null || true)"
+        if [[ -z $ref ]]; then
+            ref="$(git -C "$L_DIR" describe --tags --exact-match 2>/dev/null || echo main)"
+            warn "не удалось узнать последний релиз $L_NAME (нет сети?) — беру $ref" >&2
+        fi
+    fi
+    echo "$ref"
+}
+
+# Клон на нужной версии: llm_checkout <тег|main>. Свои правки в файлах проекта не затираются.
+llm_checkout() {
+    local dir=$L_DIR ref=$1 old new dirty
+    if [[ -d $dir && ! -d $dir/.git ]]; then
+        warn "в $dir не git-клон — переношу в $dir.broken-$(date +%Y%m%d-%H%M%S)"
+        mv "$dir" "$dir.broken-$(date +%Y%m%d-%H%M%S)"
+    fi
+    if [[ ! -d $dir/.git ]]; then
+        if [[ $ref == main ]]; then
+            git clone --depth 1 --progress "$L_REPO" "$dir"
+        else
+            git -c advice.detachedHead=false clone --depth 1 --branch "$ref" --progress "$L_REPO" "$dir"
+        fi
+        ok "$L_NAME $(llm_version)"
+        return 0
+    fi
+    old="$(llm_version)"
+    # права на файлы (chmod +x setup.sh) правкой не считаем
+    dirty="$(git -C "$dir" -c core.fileMode=false status --porcelain --untracked-files=no)"
+    if [[ -n $dirty ]]; then
+        warn "файлы $L_NAME изменены вручную — версию не меняю (стоит $old):"
+        sed 's/^/    /' <<< "$dirty" | head -n 10
+        return 0
+    fi
+    if [[ $ref == main ]]; then
+        git -C "$dir" fetch -q --depth 1 origin main && git -C "$dir" checkout -q -B main FETCH_HEAD \
+            || { warn "не удалось обновить $L_NAME до main — оставляю $old"; return 0; }
+    elif [[ $old != "$ref" ]]; then
+        git -C "$dir" fetch -q --depth 1 origin tag "$ref" \
+            && git -C "$dir" -c advice.detachedHead=false checkout -q "$ref" \
+            || { warn "не удалось перейти на $ref — оставляю $old"; return 0; }
+    fi
+    new="$(llm_version)"
+    if [[ $new == "$old" ]]; then ok "$L_NAME $new — уже эта версия"; else ok "$L_NAME: $old → $new"; fi
+}
+
+# Переменные окружения для setup.sh проекта → LLM_ENV
+llm_env() {
+    local tag
+    LLM_ENV=()
+    [[ $L_APP == polystrata ]] || return 0
+    # Клон на релизе: готовый движок — из ЭТОГО релиза (по умолчанию установщик ищет в последнем)
+    tag="$(git -C "$L_DIR" describe --tags --exact-match 2>/dev/null || true)"
+    [[ -z $tag ]] || LLM_ENV+=("STRATA_POLY_PREBUILT_URL=https://github.com/$(llm_slug)/releases/download/$tag/")
+    # Версию выбирает этот скрипт: --update не делает git pull (на теге он и не может)
+    LLM_ENV+=("STRATA_UPDATE_PULLED=1")
 }
 
 # Установленные модели (setup.py пишет strata-<модель>.json)
@@ -1784,38 +1859,67 @@ install_llm() {
         ok "место на диске: ${free_gb:-?} ГБ свободно"
     fi
 
-    clone_or_update "$L_REPO" "$dir"
+    if [[ -n $L_REF ]]; then
+        local ref
+        ref="$(llm_resolve_ref)"
+        echo "  Версия: $ref$([[ $L_REF == latest ]] && echo " (последний релиз)")"
+        if [[ $ref == main ]]; then
+            warn "ветка main новее релиза: готового движка для неё нет — установщик соберёт его из исходников (CUDA Toolkit, компилятор, 20–40 минут)"
+        fi
+        llm_checkout "$ref"
+    else
+        clone_or_update "$L_REPO" "$dir"
+    fi
     chmod +x "$dir/setup.sh" "$dir/update.sh" 2>/dev/null || true
     llm_use "$1"   # после клонирования могла появиться папка terminal/
+    llm_env
 
     # Общие параметры установщика: свой порт (8080 у llama-server), без запуска модели
     args=(--port "$L_PORT" --no-start)
     [[ $L_BUILD == 1 ]] && args+=(--build)
     [[ -t 0 ]] || args+=(--yes)
+    # Для новой модели: сразу нужная модель и BasinKV (PolyStrata)
+    local setup_args=("${args[@]}")
+    if [[ $L_APP == polystrata ]]; then
+        [[ -z $POLYSTRATA_FAMILY ]] || setup_args+=(--family "$POLYSTRATA_FAMILY")
+        local basin=$POLYSTRATA_BASINKV
+        if [[ -z $basin ]]; then
+            basin=0
+            if [[ -t 0 ]]; then
+                echo
+                echo "  BasinKV (с релиза 0.2.20-poly.10): длинный контекст — до 256K — почти без роста видеопамяти;"
+                echo "  история разговора уходит в RAM. Для Qwen4, Qwen3.6, Ornith, Tiel, Clover, Groot и Inkling,"
+                echo "  другим моделям не мешает. Немного медленнее на коротких разговорах."
+                ask_yes "Включить BasinKV?" 0 && basin=1
+            fi
+        fi
+        [[ $basin != 1 ]] || setup_args+=(--basinkv)
+    fi
 
     if [[ -z $models ]]; then
         echo
         echo "  Установщик $L_NAME задаст несколько вопросов: модель и размер, контекст, картинки."
         echo "  Enter — рекомендуемый ответ (он сам предложит модель под объём RAM и видеокарту)."
         echo "  Затем скачается модель ($L_SIZE). Если загрузка прервётся — запустите пункт $(num "$L_APP") снова."
-        (cd "$dir" && ./setup.sh --setup "${args[@]}")
+        (cd "$dir" && env ${LLM_ENV[@]+"${LLM_ENV[@]}"} ./setup.sh --setup "${setup_args[@]}")
     else
         ok "уже установлено: $models"
         echo "  Обновляю $L_NAME (движок, Python-пакеты; модели не трогаются) ..."
         if [[ -x $dir/update.sh ]]; then
             (cd "$dir" && ./update.sh) || warn "обновление $L_NAME не удалось — причина выше"
         else
-            (cd "$dir" && ./setup.sh --update) || warn "обновление $L_NAME не удалось — причина выше"
+            (cd "$dir" && env ${LLM_ENV[@]+"${LLM_ENV[@]}"} ./setup.sh --update) \
+                || warn "обновление $L_NAME не удалось — причина выше"
         fi
         if ask_yes "Установить ещё одну модель или изменить настройки?" 0; then
-            (cd "$dir" && ./setup.sh --setup "${args[@]}")
+            (cd "$dir" && env ${LLM_ENV[@]+"${LLM_ENV[@]}"} ./setup.sh --setup "${setup_args[@]}")
         fi
     fi
 
     models="$(llm_models | paste -sd ' ' -)"
     llm_share_models   # новые файлы — сразу и второму проекту
     if [[ -n $models ]]; then
-        ok "$L_NAME: установлено $models. Запуск — пункт $(num "${L_APP}_run")"
+        ok "$L_NAME $(llm_version): установлено $models. Запуск — пункт $(num "${L_APP}_run")"
         NOTES+=("$L_NAME: запуск — пункт $(num "${L_APP}_run") (порт ${L_PORT}+). Модели — в $(dirname "$dir")/$L_DATA.")
     else
         warn "модель $L_NAME не установлена — запустите пункт $(num "$L_APP") ещё раз (загрузка продолжится)"
@@ -1864,9 +1968,11 @@ start_llm() {
     args=(--port "$port" --host 0.0.0.0)
     [[ -n $L_KEY ]] && args+=(--api-key "$L_KEY")
     [[ $L_BUILD == 1 ]] && args+=(--build)
+    llm_env
+    chmod +x "$L_DIR/setup.sh" 2>/dev/null || true
     # Свой обработчик (а не игнор), чтобы Ctrl+C остановил сервер, но не этот скрипт
     trap ':' INT
-    (cd "$L_DIR" && exec ./setup.sh "${args[@]}") || true
+    (cd "$L_DIR" && exec env ${LLM_ENV[@]+"${LLM_ENV[@]}"} ./setup.sh "${args[@]}") || true
     trap - INT
     close_llm_port
     echo
@@ -2013,7 +2119,13 @@ step_title() {
             else
                 echo "▶ Запустить Strata — сначала установите (пункт $(num strata))"
             fi ;;
-        polystrata)       echo "PolyStrata — 14 моделей (GLM 5.3, DeepSeek V4, Qwen3.6, Gemma 4 …; 11–181 ГБ) → $POLYSTRATA_DIR" ;;
+        polystrata)
+            if [[ -d $POLYSTRATA_DIR/.git ]]; then
+                llm_use polystrata
+                echo "PolyStrata — установить / обновить до последнего релиза (сейчас $(llm_version)); Qwen4, GLM 5.3, DeepSeek V4 …"
+            else
+                echo "PolyStrata — модели Qwen4, GLM 5.3, DeepSeek V4, Qwen3.6, Gemma 4 … (11–181 ГБ) → $POLYSTRATA_DIR"
+            fi ;;
         polystrata_run)
             if step_installed polystrata; then
                 echo "▶ Запустить PolyStrata — внутренний и внешний адрес для локальной сети (порт ${POLYSTRATA_PORT}+)"

@@ -55,7 +55,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 21 | ▶ Запуск Cut Movie — ссылки для этого компьютера и для локальной сети |
 | 22 | Strata ([architectds/Strata](https://github.com/architectds/Strata)): Qwen3.8-Flash-Next 125B на одной видеокарте |
 | 23 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
-| 24 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): 14 моделей — GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др. |
+| 24 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
 | 25 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
 | 26 | Обновить этот скрипт с GitHub |
 | 27 | Всё по умолчанию (1 2 3 4 7 8) |
@@ -99,6 +99,21 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 Перед установкой и после неё (пункты 22 и 24) скрипт отдаёт уже скачанные файлы второй программе через
 reflink (btrfs: место не тратится, файлы остаются независимыми), а если reflink недоступен — жёсткой
 ссылкой. Свои `packs/` и `mtp/` у каждой программы остаются отдельными: их собирает движок своей версии.
+
+## PolyStrata: версия и параметры
+
+Пункт 24 ставит последний релиз PolyStrata с GitHub (сейчас `v0.2.20-poly.12`): для релиза есть готовый
+движок, ничего не собирается. Повторный запуск переходит на новый релиз, если он вышел. Ветка `main`
+обычно новее релиза, и движок для неё пришлось бы собирать из исходников, поэтому по умолчанию она не берётся.
+
+```bash
+POLYSTRATA_REF=v0.2.20-poly.10 ./fedora-rtx5080-setup.sh 24   # конкретный релиз
+POLYSTRATA_REF=main ./fedora-rtx5080-setup.sh 24              # свежая ветка (сборка движка)
+POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 24   # сразу Qwen4 и BasinKV
+```
+
+BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, до 256K, почти без роста видеопамяти: история
+разговора уходит в RAM. Скрипт спрашивает о нём при установке новой модели.
 
 ## Настройки
 
