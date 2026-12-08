@@ -1639,6 +1639,57 @@ llm_installed() {   # llm_installed strata|polystrata
     [[ -f $L_DIR/setup.sh && -n $(llm_models) ]]
 }
 
+# Папка данных проекта: data_dir из его settings.json (~/.config/strata | polystrata), иначе <рядом>/<Имя>-data
+llm_data_dir() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/$L_APP/settings.json" d=""
+    if [[ -r $f ]]; then
+        d="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("data_dir") or "")' "$f" 2>/dev/null || true)"
+    fi
+    echo "${d:-$(dirname "$L_DIR")/$L_DATA}"
+}
+
+# Размер файла в байтах (GNU stat; запасной вариант — BSD)
+file_bytes() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+
+# Общие файлы модели у Strata и PolyStrata. Обе качают Qwen3.8-Flash-Next с одной закреплённой ревизии
+# ISTA-DASLab и кладут их одинаково — <данные>/models/<размер>/*.gguf. Недостающие у одного проекта файлы
+# копируются от другого через reflink (btrfs: два независимых файла с общими данными на диске, место
+# не тратится), а если reflink недоступен — жёсткой ссылкой. Только эти GGUF: packs/ и mtp/ собирает
+# движок своей версии, а Coder у проектов закреплён на разных ревизиях — их не трогаем.
+LLM_SHARE_PATTERN='Qwen3.8-Flash-Next-GSQ-RCO-*.gguf'
+llm_share_models() {
+    local sa sb src dst f rel how n=0 bytes=0 pair
+    local save_app=${L_APP:-}
+    llm_use strata;     sa="$(llm_data_dir)/models"
+    llm_use polystrata; sb="$(llm_data_dir)/models"
+    [[ -z $save_app ]] || llm_use "$save_app"
+    for pair in "$sa|$sb" "$sb|$sa"; do
+        src=${pair%%|*}; dst=${pair#*|}
+        [[ -d $src ]] || continue
+        while IFS= read -r -d '' f; do
+            rel=${f#"$src"/}
+            [[ $rel != *Coder* && ! -e $dst/$rel ]] || continue
+            mkdir -p "$(dirname "$dst/$rel")"
+            rm -f "$dst/$rel.sharing"
+            if cp --reflink=always "$f" "$dst/$rel.sharing" 2>/dev/null; then
+                how="reflink"
+            elif ln "$f" "$dst/$rel.sharing" 2>/dev/null; then
+                how="жёсткая ссылка"
+            else
+                rm -f "$dst/$rel.sharing"
+                continue
+            fi
+            mv -f "$dst/$rel.sharing" "$dst/$rel"
+            n=$((n + 1)); bytes=$((bytes + $(file_bytes "$f")))
+            echo "  общий файл ($how): $rel → $(dirname "$dst")"
+        done < <(find "$src" -mindepth 2 -maxdepth 2 -type f -name "$LLM_SHARE_PATTERN" -print0 2>/dev/null)
+    done
+    if (( n > 0 )); then
+        ok "модели Strata и PolyStrata: общих файлов — $n, повторно не скачивается и не занимает места $(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1073741824 }') ГБ"
+    fi
+    return 0
+}
+
 # Порт, на котором проект уже работает (пусто — не запущен)
 llm_running_port() {
     local p
@@ -1717,6 +1768,9 @@ install_llm() {
         sudo dnf install -y "${pkgs[@]}"
     fi
 
+    # Уже скачанное вторым проектом (Strata ↔ PolyStrata) — общими файлами, без повторной загрузки
+    llm_share_models
+
     # Модели — в $L_DATA рядом с папкой проекта (место проверяем перед первой установкой)
     mkdir -p "$(dirname "$dir")"
     models="$(llm_models | paste -sd ' ' -)"
@@ -1759,6 +1813,7 @@ install_llm() {
     fi
 
     models="$(llm_models | paste -sd ' ' -)"
+    llm_share_models   # новые файлы — сразу и второму проекту
     if [[ -n $models ]]; then
         ok "$L_NAME: установлено $models. Запуск — пункт $(num "${L_APP}_run")"
         NOTES+=("$L_NAME: запуск — пункт $(num "${L_APP}_run") (порт ${L_PORT}+). Модели — в $(dirname "$dir")/$L_DATA.")
