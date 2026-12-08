@@ -146,6 +146,14 @@ preflight() {   # preflight [1|0] — 0: выбранным пунктам sudo 
     SUDO_KEEPALIVE_PID=$!
     trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
 
+    # Fedora 44 убрала /etc/pki/tls/certs/ca-bundle.crt, а старый grafana.repo (пункт 10) ссылался
+    # на него: dnf пишет «Curl error (77): Problem with the SSL CA cert». Без строки берётся системный.
+    local repo=/etc/yum.repos.d/grafana.repo ca
+    if [[ -f $repo ]] && ca="$(sed -n 's/^sslcacert=//p' "$repo")" && [[ -n $ca && ! -e $ca ]]; then
+        sudo sed -i '/^sslcacert=/d' "$repo"
+        echo "  grafana.repo: убрал ссылку на несуществующий $ca"
+    fi
+
     # Ускоряем dnf
     if ! grep -q '^max_parallel_downloads' /etc/dnf/dnf.conf; then
         echo 'max_parallel_downloads=10' | sudo tee -a /etc/dnf/dnf.conf >/dev/null
@@ -1589,8 +1597,11 @@ stop_cutmovie_bg() {
 strata_models() {
     local f
     for f in "$STRATA_DIR"/strata-*.json; do
-        [[ -f $f && $f != *.shared-settings.json ]] && basename "$f" .json | sed 's/^strata-//'
+        if [[ -f $f && $f != *.shared-settings.json ]]; then
+            basename "$f" .json | sed 's/^strata-//'
+        fi
     done
+    return 0   # пустой список — не ошибка (иначе set -e + pipefail прерывают установку)
 }
 
 # Порт, на котором Strata уже работает (пусто — не запущена)

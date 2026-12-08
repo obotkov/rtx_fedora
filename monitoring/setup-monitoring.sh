@@ -241,7 +241,6 @@ enabled=1
 gpgcheck=1
 gpgkey=https://rpm.grafana.com/gpg.key
 sslverify=1
-sslcacert=/etc/pki/tls/certs/ca-bundle.crt
 EOF
     dnf install -y grafana
     dnf upgrade -y grafana
