@@ -12,20 +12,22 @@
 #   7. llama.cpp, собранный под CUDA (sm_120), с откатом на Vulkan
 #   8. LM Studio (AppImage + ярлык в меню)
 #   9. Ollama (опционально)
-#  10. Мониторинг: VictoriaMetrics + Grafana (monitoring/setup-monitoring.sh)
-#  11. Swap-файл: создать / изменить размер (размер спрашивается)
-#  12. Swap: удалить (файл, zram или раздел — на выбор из списка)
-#  13. Установка .deb-пакета: выбор файла, установка в Ubuntu-контейнер (distrobox) или через alien
-#  14. Cut Movie: проверить, каких пакетов не хватает (ничего не устанавливает)
-#  15. Cut Movie: установить (github.com/obotkov/drone_cut_mov → ~/Documents/cut_movie)
-#  16. Cut Movie: установить все нужные пакеты, включая нейросети (CLIP, YOLO, Ollama + VLM)
-#  17. Cut Movie: проверить обновления на GitHub
-#  18. Cut Movie: установить обновления
-#  19. ▶ Запуск Cut Movie: ссылки для этого компьютера и для других устройств в сети;
+#  10. Мониторинг: установить / обновить VictoriaMetrics + Grafana (monitoring/setup-monitoring.sh)
+#  11. Мониторинг: запустить в фоне и включить автозапуск при загрузке
+#  12. Мониторинг: остановить и убрать из автозапуска
+#  13. Swap-файл: создать / изменить размер (размер спрашивается)
+#  14. Swap: удалить (файл, zram или раздел — на выбор из списка)
+#  15. Установка .deb-пакета: выбор файла, установка в Ubuntu-контейнер (distrobox) или через alien
+#  16. Cut Movie: проверить, каких пакетов не хватает (ничего не устанавливает)
+#  17. Cut Movie: установить (github.com/obotkov/drone_cut_mov → ~/Documents/cut_movie)
+#  18. Cut Movie: установить все нужные пакеты, включая нейросети (CLIP, YOLO, Ollama + VLM)
+#  19. Cut Movie: проверить обновления на GitHub
+#  20. Cut Movie: установить обновления
+#  21. ▶ Запуск Cut Movie: ссылки для этого компьютера и для других устройств в сети;
 #      порт 8000, а если занят — следующий свободный
-#  20. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
-#  21. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
-#  22. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  22. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
+#  23. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
+#  24. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -36,15 +38,16 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 23           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 25           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
-#      ./fedora-rtx5080-setup.sh 18 19        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 22           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 20 21        — обновить Cut Movie и запустить
+#      ./fedora-rtx5080-setup.sh 24           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 12           — остановить мониторинг
 #
 #  Настройки можно переопределить переменными окружения, например:
-#      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 11
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 23 меню).
+#      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 13
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 25 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -536,6 +539,26 @@ find_monitoring_script() {
     c="$(find "$HOME" -maxdepth 5 -path '*/monitoring/setup-monitoring.sh' -not -path '*/.*' \
             -print -quit 2>/dev/null || true)"
     [[ -n $c ]] && echo "$c"
+}
+
+monitoring_installed() { [[ -f /etc/systemd/system/victoriametrics.service ]]; }
+monitoring_state() {
+    if systemctl is-active -q victoriametrics.service 2>/dev/null; then echo "работает"; else echo "остановлен"; fi
+}
+
+# Запуск в фоне / остановка: службы systemd (см. monitoring/setup-monitoring.sh --start | --stop)
+monitoring_ctl() {   # monitoring_ctl start|stop
+    local script
+    if ! monitoring_installed; then
+        warn "мониторинг не установлен — сначала пункт $(num monitoring)"
+        return 0
+    fi
+    if ! script="$(find_monitoring_script)"; then
+        warn "не найден monitoring/setup-monitoring.sh — обновите скрипт (пункт $(num self_update))"
+        return 0
+    fi
+    bash "$script" "--$1"
+    [[ $1 != start ]] || NOTES+=("Grafana: http://127.0.0.1:3000 — мониторинг работает в фоне и стартует при загрузке.")
 }
 
 install_monitoring() {
@@ -1806,10 +1829,10 @@ update_self() {
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 23 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 25 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -1843,7 +1866,14 @@ step_title() {
         llama)       echo "llama.cpp (CUDA, запасной вариант — Vulkan)" ;;
         lmstudio)    echo "LM Studio (AppImage)" ;;
         ollama)      echo "Ollama" ;;
-        monitoring)  echo "Мониторинг: VictoriaMetrics + Grafana" ;;
+        monitoring)  echo "Мониторинг: установить / обновить VictoriaMetrics + Grafana" ;;
+        monitoring_start)
+            if monitoring_installed; then
+                echo "Мониторинг: запустить в фоне и включить автозапуск (сейчас: $(monitoring_state))"
+            else
+                echo "Мониторинг: запустить в фоне — сначала установите (пункт $(num monitoring))"
+            fi ;;
+        monitoring_stop)  echo "Мониторинг: остановить и убрать из автозапуска" ;;
         swap_add)    echo "Swap-файл: создать / изменить размер ($SWAP_FILE)" ;;
         swap_remove) echo "Swap: удалить (сейчас: $(swap_summary))" ;;
         deb_install) echo "Установить .deb-пакет (выбор файла; Ubuntu-контейнер или конвертация в rpm)" ;;
@@ -1892,7 +1922,7 @@ step_installed() {
         llama)       [[ -x $HOME/.local/bin/llama-server ]] ;;
         lmstudio)    [[ -x $HOME/Applications/LM-Studio.AppImage ]] ;;
         ollama)      command -v ollama ;;
-        monitoring)  systemctl is-enabled victoriametrics.service ;;
+        monitoring)  monitoring_installed ;;
         swap_add)    swap_active "$SWAP_FILE" ;;
         cutmovie)    [[ -x $CUTMOVIE_DIR/.venv/bin/uvicorn && -x $CUTMOVIE_LAUNCHER ]] ;;
         strata)      [[ -x $STRATA_DIR/.venv/bin/python && -n $(strata_models) ]] ;;
@@ -1904,7 +1934,7 @@ step_installed() {
 # Пункты-действия: у них нет состояния «установлено»
 step_is_action() {
     case $1 in
-        comfy_local|comfy_lan|swap_remove|deb_install) return 0 ;;
+        comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop) return 0 ;;
         cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|self_update) return 0 ;;
     esac
     return 1
@@ -1939,6 +1969,8 @@ run_step() {
         lmstudio)    install_lmstudio ;;
         ollama)      install_ollama ;;
         monitoring)  install_monitoring ;;
+        monitoring_start) monitoring_ctl start ;;
+        monitoring_stop)  monitoring_ctl stop ;;
         swap_add)    install_swap ;;
         swap_remove) remove_swap ;;
         deb_install) install_deb ;;

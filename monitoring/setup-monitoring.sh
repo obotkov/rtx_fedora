@@ -14,19 +14,35 @@
 #    • Node Exporter Full    (grafana.com #1860)
 #    • NVIDIA GPU Metrics    (grafana.com #14574)
 #
-#  Запуск:   ./setup-monitoring.sh        (sudo запросится сам)
-#  Повторный запуск обновит все компоненты до последних версий.
+#  Запуск:   ./setup-monitoring.sh           установить / обновить и запустить (sudo запросится сам)
+#            ./setup-monitoring.sh --start   запустить в фоне и включить автозапуск при загрузке
+#            ./setup-monitoring.sh --stop    остановить и убрать из автозапуска
+#            ./setup-monitoring.sh --status  что запущено и собираются ли метрики
+#  Повторный запуск без ключей обновит все компоненты до последних версий.
 #
 #  Настройки через переменные окружения:
-#      RETENTION=180d GRAFANA_LISTEN=0.0.0.0 ./setup-monitoring.sh
+#      RETENTION=180d GRAFANA_LISTEN=0.0.0.0 GPU_SCRAPE=30s ./setup-monitoring.sh
 # =============================================================================
 set -Eeuo pipefail
 
 RETENTION="${RETENTION:-90d}"                 # сколько хранить метрики
 GRAFANA_LISTEN="${GRAFANA_LISTEN:-127.0.0.1}" # 0.0.0.0 — открыть Grafana в локальную сеть
 GRAFANA_PORT="${GRAFANA_PORT:-3000}"
-NODE_SCRAPE="${NODE_SCRAPE:-10s}"
-GPU_SCRAPE="${GPU_SCRAPE:-5s}"
+# Как часто опрашивать. Опрос GPU запускает nvidia-smi, а частые запуски не дают видеокарте
+# уйти в простой (растут частоты и температура, включаются вентиляторы) — поэтому не чаще 15 с.
+NODE_SCRAPE="${NODE_SCRAPE:-15s}"
+GPU_SCRAPE="${GPU_SCRAPE:-15s}"
+VM_PORT=8428
+SERVICES=(node_exporter nvidia_gpu_exporter victoriametrics grafana-server)
+
+MODE=install
+case "${1:-}" in
+    "")       ;;
+    --start)  MODE=start ;;
+    --stop)   MODE=stop ;;
+    --status) MODE=status ;;
+    *)        echo "Ключи: --start | --stop | --status (без ключа — установка)" >&2; exit 2 ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -94,10 +110,15 @@ install_bin() {
 # --- 0. Пакеты и датчики ------------------------------------------------------
 install_deps() {
     step "Пакеты и датчики (lm_sensors)"
-    dnf install -y curl tar python3 lm_sensors policycoreutils
-    # Определяем чипы мониторинга материнской платы (nct6775, it87 …),
-    # модули грузятся при старте через lm_sensors.service
-    sensors-detect --auto >/dev/null 2>&1 || warn "sensors-detect завершился с ошибкой"
+    dnf install -y curl tar python3 lm_sensors policycoreutils policycoreutils-python-utils
+    # Определяем чипы мониторинга материнской платы (nct6775, it87 …) — один раз:
+    # опрос шины на некоторых платах сбивает управление вентиляторами до перезагрузки.
+    # Модули грузятся при старте через lm_sensors.service
+    if [[ ! -s /etc/sysconfig/lm_sensors ]]; then
+        sensors-detect --auto >/dev/null 2>&1 || warn "sensors-detect завершился с ошибкой"
+    else
+        ok "датчики уже определены (/etc/sysconfig/lm_sensors)"
+    fi
     systemctl enable --now lm_sensors.service 2>/dev/null || true
     ok "датчики: $(sensors 2>/dev/null | grep -c '^Adapter:' || true) чип(ов)"
 }
@@ -194,9 +215,9 @@ StateDirectory=victoriametrics
 ExecStart=/usr/local/bin/victoria-metrics \\
     -storageDataPath=/var/lib/victoriametrics \\
     -retentionPeriod=${RETENTION} \\
-    -httpListenAddr=127.0.0.1:8428 \\
+    -httpListenAddr=127.0.0.1:${VM_PORT} \\
     -promscrape.config=/etc/victoriametrics/scrape.yml \\
-    -selfScrapeInterval=30s
+    -selfScrapeInterval=60s
 ExecReload=/bin/kill -HUP \$MAINPID
 LimitNOFILE=1048576
 Restart=always
@@ -236,7 +257,7 @@ datasources:
     url: http://127.0.0.1:8428
     isDefault: true
     jsonData:
-      timeInterval: 10s
+      timeInterval: 15s
       prometheusType: Prometheus
 EOF
 
@@ -284,30 +305,142 @@ EOF
     ok "$(rpm -q grafana)"
 }
 
-# --- Запуск и проверка ---------------------------------------------------------
-start_all() {
-    step "Запуск сервисов"
-    systemctl daemon-reload
-    local s
-    for s in node_exporter nvidia_gpu_exporter victoriametrics grafana-server; do
-        systemctl enable -q "$s"
-        systemctl restart "$s" || warn "$s не запустился: journalctl -u $s"
-    done
+# --- SELinux: Grafana → VictoriaMetrics ------------------------------------------
+# Grafana работает в SELinux-домене grafana_t, а ему нельзя подключаться к порту 8428:
+# в Grafana это ошибка «dial tcp 127.0.0.1:8428: connect: permission denied» и «No data».
+# Помечаем порт как порт Prometheus и разрешаем Grafana подключаться к нему.
+SELINUX_MODULE=grafana_victoriametrics
+fix_selinux() {
+    command -v getenforce >/dev/null 2>&1 || return 0
+    [[ $(getenforce) != Disabled ]] || return 0
+    step "SELinux: доступ Grafana к VictoriaMetrics (порт ${VM_PORT})"
+    command -v semanage >/dev/null 2>&1 || dnf install -y policycoreutils-python-utils >/dev/null
+    local ptype=prometheus_port_t cur
+    if ! semanage port -l | awk '{print $1}' | grep -qx prometheus_port_t; then
+        ptype=unreserved_port_t       # старые политики без prometheus_port_t
+    fi
+    if [[ $ptype == prometheus_port_t ]]; then
+        cur="$(semanage port -l | awk -v p="$VM_PORT" '$2=="tcp" { for (i = 3; i <= NF; i++) { gsub(",", "", $i); if ($i == p) print $1 } }')"
+        if [[ $cur != *prometheus_port_t* ]]; then
+            semanage port -a -t prometheus_port_t -p tcp "$VM_PORT" 2>/dev/null \
+                || semanage port -m -t prometheus_port_t -p tcp "$VM_PORT"
+        fi
+        getsebool grafana_can_tcp_connect_prometheus_port >/dev/null 2>&1 \
+            && setsebool -P grafana_can_tcp_connect_prometheus_port on
+    fi
+    # Своё правило на случай, если в политике нет такого переключателя
+    if ! semodule -l 2>/dev/null | grep -qx "$SELINUX_MODULE"; then
+        local cil="$WORK/$SELINUX_MODULE.cil"
+        echo "(allow grafana_t $ptype (tcp_socket (name_connect)))" > "$cil"
+        if semodule -i "$cil" 2>/dev/null; then
+            ok "правило SELinux $SELINUX_MODULE установлено"
+        else
+            warn "не удалось установить правило SELinux (нет домена grafana_t?) — проверьте: sudo ausearch -m AVC -c grafana"
+        fi
+    fi
+    ok "порт ${VM_PORT}: $(semanage port -l | awk -v p="$VM_PORT" '$2=="tcp" && $0 ~ "[ ,]" p "(,|$)" {print $1}' | head -n1 || true)"
+}
 
-    sleep 15   # даём VictoriaMetrics сделать первые опросы
-    curl -fsS 'http://127.0.0.1:8428/api/v1/targets' | python3 -c '
+# Старые установки опрашивали чаще (10 с / 5 с) — переводим на текущие значения, если их не меняли вручную
+tune_scrape() {
+    local f=/etc/victoriametrics/scrape.yml
+    [[ -f $f ]] || return 0
+    if grep -q '^  scrape_interval: 10s$' "$f" || grep -q '^    scrape_interval: 5s$' "$f"; then
+        sed -i -e "s/^  scrape_interval: 10s\$/  scrape_interval: ${NODE_SCRAPE}/" \
+               -e "s/^    scrape_interval: 5s\$/    scrape_interval: ${GPU_SCRAPE}/" "$f"
+        ok "опрос реже: компьютер ${NODE_SCRAPE}, видеокарта ${GPU_SCRAPE} ($f)"
+    fi
+    sed -i 's/-selfScrapeInterval=30s/-selfScrapeInterval=60s/' /etc/systemd/system/victoriametrics.service 2>/dev/null || true
+    sed -i 's/timeInterval: 10s/timeInterval: 15s/' /etc/grafana/provisioning/datasources/victoriametrics.yaml 2>/dev/null || true
+    # Обзорный дашборд из этой папки (в нём автообновление раз в 30 с, а не 10)
+    local dash=/var/lib/grafana/dashboards/pc
+    if [[ -f $SCRIPT_DIR/dashboards/pc-overview.json && -d $dash ]]; then
+        install -m 0644 -o grafana -g grafana "$SCRIPT_DIR/dashboards/pc-overview.json" "$dash/pc-overview.json" 2>/dev/null \
+            || install -m 0644 "$SCRIPT_DIR/dashboards/pc-overview.json" "$dash/pc-overview.json"
+    fi
+}
+
+installed() { [[ -f /etc/systemd/system/victoriametrics.service ]]; }
+
+# Сколько раз SELinux блокировал Grafana (за всё время журнала аудита)
+grafana_denials() {
+    command -v ausearch >/dev/null 2>&1 || { echo 0; return 0; }
+    ausearch -m AVC -c grafana 2>/dev/null | grep -c 'denied' || true
+}
+
+# Собираются ли метрики; check_all [число блокировок SELinux до запуска]
+check_all() {
+    local s before="${1:-}"
+    for s in "${SERVICES[@]}"; do
+        if systemctl is-active -q "$s"; then ok "$s работает"; else warn "$s не работает: journalctl -u $s -n 30"; fi
+    done
+    curl -fsS "http://127.0.0.1:${VM_PORT}/api/v1/targets" 2>/dev/null | python3 -c '
 import json, sys
 for t in json.load(sys.stdin)["data"]["activeTargets"]:
     mark = "✔" if t["health"] == "up" else "✘"
     job, url, err = t["labels"]["job"], t["scrapeUrl"], t.get("lastError", "")
-    print(f"  {mark} {job:<11} {url}  {err}")
+    print(f"  {mark} сбор {job:<11} {url}  {err}")
 ' || warn "VictoriaMetrics пока не отвечает"
+    if [[ -n $before ]]; then
+        (( $(grafana_denials) <= before )) \
+            || warn "SELinux снова блокирует Grafana — подробности: sudo ausearch -m AVC -ts recent -c grafana"
+    elif command -v ausearch >/dev/null 2>&1 \
+        && ausearch -m AVC -ts recent -c grafana 2>/dev/null | grep -q denied; then
+        warn "SELinux за последние 10 минут блокировал Grafana — sudo ausearch -m AVC -ts recent -c grafana"
+    fi
+    echo "  Если в Grafana «No data»: откройте панель → Inspect → Error — там будет причина."
+}
 
+# Запуск в фоне: службы systemd, автозапуск при загрузке
+start_all() {
+    step "Запуск мониторинга в фоне (автозапуск при загрузке)"
+    fix_selinux
+    tune_scrape
+    systemctl daemon-reload
+    local s before
+    before="$(grafana_denials)"
+    for s in "${SERVICES[@]}"; do
+        systemctl enable -q "$s" 2>/dev/null || true
+        systemctl restart "$s" || warn "$s не запустился: journalctl -u $s"
+    done
+    echo "  Жду первых замеров (20 с) ..."
+    sleep 20
+    check_all "$before"
     # Есть ли данные о потреблении CPU
-    if ! curl -fsS 'http://127.0.0.1:9100/metrics' | grep -q '^node_rapl_package_joules_total'; then
+    if ! curl -fsS 'http://127.0.0.1:9100/metrics' 2>/dev/null | grep -q '^node_rapl_package_joules_total'; then
         warn "RAPL недоступен — график потребления CPU будет пустым (GPU и остальное работают)"
     fi
 }
+
+stop_all() {
+    step "Остановка мониторинга (и автозапуска)"
+    local s
+    for s in "${SERVICES[@]}"; do
+        systemctl disable -q --now "$s" 2>/dev/null || true
+        if systemctl is-active -q "$s"; then warn "$s ещё работает"; else ok "$s остановлен"; fi
+    done
+    echo "  Данные сохранены. Запустить снова — пункт «Мониторинг: запустить в фоне» или --start"
+}
+
+print_links() {
+    local host="$GRAFANA_LISTEN"
+    [[ $host == 0.0.0.0 ]] && host="$(hostname -I | awk '{print $1}')"
+    cat <<EOF
+  Grafana:          http://${host}:${GRAFANA_PORT}   (вход admin / admin, затем смена пароля)
+  VictoriaMetrics:  http://127.0.0.1:${VM_PORT}/vmui       (запросы MetricsQL напрямую)
+  Цели сбора:       http://127.0.0.1:${VM_PORT}/targets
+EOF
+}
+
+case $MODE in
+    start|stop|status)
+        if ! installed; then die "мониторинг не установлен — сначала установка (без ключей)"; fi ;;
+esac
+case $MODE in
+    start)  start_all; step "Готово"; print_links; exit 0 ;;
+    stop)   stop_all; exit 0 ;;
+    status) step "Мониторинг"; check_all; print_links; exit 0 ;;
+esac
 
 install_deps
 install_node_exporter
@@ -316,12 +449,9 @@ install_victoriametrics
 install_grafana
 start_all
 
-host="$GRAFANA_LISTEN"; [[ $host == 0.0.0.0 ]] && host="$(hostname -I | awk '{print $1}')"
 step "Готово"
+print_links
 cat <<EOF
-  Grafana:          http://${host}:${GRAFANA_PORT}   (вход admin / admin, затем смена пароля)
-  VictoriaMetrics:  http://127.0.0.1:8428/vmui       (запросы MetricsQL напрямую)
-  Цели сбора:       http://127.0.0.1:8428/targets
 
   Полезное:
     systemctl status node_exporter nvidia_gpu_exporter victoriametrics grafana-server

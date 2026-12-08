@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (22). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (24). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -41,26 +41,29 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 7 | llama.cpp, собранный под CUDA (sm_120), запасной вариант — Vulkan |
 | 8 | LM Studio (AppImage + ярлык) |
 | 9 | Ollama |
-| 10 | Мониторинг: VictoriaMetrics + Grafana (`monitoring/setup-monitoring.sh`) |
-| 11 | Swap-файл: создать / изменить размер |
-| 12 | Swap: удалить (файл, zram или раздел) |
-| 13 | Установка .deb-пакета (Ubuntu-контейнер через distrobox или alien) |
-| 14 | Cut Movie: проверить, каких пакетов не хватает |
-| 15 | Cut Movie: установить ([drone_cut_mov](https://github.com/obotkov/drone_cut_mov)) |
-| 16 | Cut Movie: установить все нужные пакеты — и нейросети CLIP, YOLO, Ollama + qwen2.5vl |
-| 17 | Cut Movie: проверить обновления на GitHub |
-| 18 | Cut Movie: установить обновления |
-| 19 | ▶ Запуск Cut Movie — ссылки для этого компьютера и для локальной сети |
-| 20 | Strata ([architectds/Strata](https://github.com/architectds/Strata)): Qwen3.8-Flash-Next 125B на одной видеокарте |
-| 21 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
-| 22 | Обновить этот скрипт с GitHub |
-| 23 | Всё по умолчанию (1 2 3 4 7 8) |
+| 10 | Мониторинг: установить / обновить VictoriaMetrics + Grafana (`monitoring/setup-monitoring.sh`) |
+| 11 | Мониторинг: запустить в фоне и включить автозапуск при загрузке |
+| 12 | Мониторинг: остановить и убрать из автозапуска |
+| 13 | Swap-файл: создать / изменить размер |
+| 14 | Swap: удалить (файл, zram или раздел) |
+| 15 | Установка .deb-пакета (Ubuntu-контейнер через distrobox или alien) |
+| 16 | Cut Movie: проверить, каких пакетов не хватает |
+| 17 | Cut Movie: установить ([drone_cut_mov](https://github.com/obotkov/drone_cut_mov)) |
+| 18 | Cut Movie: установить все нужные пакеты — и нейросети CLIP, YOLO, Ollama + qwen2.5vl |
+| 19 | Cut Movie: проверить обновления на GitHub |
+| 20 | Cut Movie: установить обновления |
+| 21 | ▶ Запуск Cut Movie — ссылки для этого компьютера и для локальной сети |
+| 22 | Strata ([architectds/Strata](https://github.com/architectds/Strata)): Qwen3.8-Flash-Next 125B на одной видеокарте |
+| 23 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
+| 24 | Обновить этот скрипт с GitHub |
+| 25 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
 ```bash
 ./fedora-rtx5080-setup.sh 2 3       # драйвер и power limit
-./fedora-rtx5080-setup.sh 18 19     # обновить Cut Movie и запустить
+./fedora-rtx5080-setup.sh 20 21     # обновить Cut Movie и запустить
+./fedora-rtx5080-setup.sh 12        # остановить мониторинг
 ```
 
 ## Порты
@@ -79,13 +82,21 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | Grafana | 3000 |
 | VictoriaMetrics | 8428 (только этот компьютер) |
 
+## Мониторинг
+
+Пункт 10 ставит VictoriaMetrics, node_exporter, nvidia_gpu_exporter и Grafana, пункты 11 и 12
+запускают и останавливают их в фоне (службы systemd с автозапуском при загрузке).
+Компьютер опрашивается раз в 15 с, видеокарта — тоже раз в 15 с: частый вызов `nvidia-smi`
+не даёт ей уйти в простой. Чаще — `GPU_SCRAPE=5s` перед пунктом 10.
+Порт 8428 помечается для SELinux, иначе Grafana не может читать метрики («permission denied»).
+
 ## Настройки
 
 Переменные окружения перед запуском, например:
 
 ```bash
-POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 11
-STRATA_API_KEY=секрет ./fedora-rtx5080-setup.sh 21
+POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 13
+STRATA_API_KEY=секрет ./fedora-rtx5080-setup.sh 23
 ```
 
 Лог установки — `~/fedora-rtx5080-setup.log`.
