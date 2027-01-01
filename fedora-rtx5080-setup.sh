@@ -3026,7 +3026,11 @@ DSHD_PIN_VERSION=0.4.0-rc.2
 DSHD_PIN_URL="https://download.deepseek.com/dsh-desk/bin/linux-x64/stable/deepseek-harness-0.4.0-rc.2-linux-x86_64.AppImage"
 DSHD_PIN_SUM="F5flwYC15FCMQ5JKpwC0rIMDas52Au9C+iBeHpuIO+fmNIvM4T8dxxYmsdwJcmSxhuhbRaXczb/ZQcXKES6JZw=="
 DSHD_LATEST="https://download.deepseek.com/desktop/dsh-latest-linux-x64.AppImage"   # тот же файл по постоянному адресу
-DSHD_RETRY_WAIT=10
+# Другие узлы той же сети доставки (Гонконг, Сингапур, Европа): из России ближайший узел может отвечать 522.
+# Сертификат сервера и контрольная сумма проверяются как обычно.
+DSHD_NODES=(43.132.84.153 43.152.43.115 43.168.100.63)
+DSHD_RETRY_WAIT=5
+DSHD_FILE="${DSHD_FILE:-}"   # скачанный вручную AppImage; пусто — поискать в «Загрузках»
 DSHD_APP="$HOME/Applications/DeepSeek-Harness.AppImage"
 DSHD_HOME="$HOME/.dsh"
 DSHD_PROFILE="$DSHD_HOME/profiles/desktop/cordis.patch.yml"
@@ -3042,20 +3046,41 @@ with open(sys.argv[1], "rb") as f:
     print(base64.b64encode(hashlib.file_digest(f, "sha512").digest()).decode())' "$1"
 }
 
-# Скачать файл с нужной контрольной суммой: dshd_fetch файл сумма адрес. Пять попыток, скачанная часть не теряется.
+# Скачанный вручную файл с нужной суммой → DSHD_FOUND
+DSHD_FOUND=""
+dshd_find_file() {   # dshd_find_file сумма
+    local d f dirs=("$HOME/Downloads" "$HOME/Загрузки" "$HOME")
+    DSHD_FOUND=""
+    d="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
+    [[ -z $d ]] || dirs=("$d" "${dirs[@]}")
+    for d in "${dirs[@]}"; do
+        for f in "$DSHD_FILE" "$d"/deepseek-harness-*.AppImage "$d"/dsh-latest-linux-x64*.AppImage; do
+            [[ -f $f ]] || continue
+            if [[ $(dshd_sha512 "$f") == "$1" ]]; then DSHD_FOUND=$f; return 0; fi
+        done
+    done
+    return 1
+}
+
+# Скачать файл с нужной контрольной суммой: dshd_fetch файл сумма адрес. Скачанная часть не теряется.
+# Сначала два обычных адреса, затем тот же файл через другие узлы сети доставки.
 dshd_fetch() {
-    local part=$1 sum=$2 url=$3 i from
-    for i in 1 2 3 4 5; do
-        # Чётные попытки — по второму адресу: там тот же файл, а от другого спасёт контрольная сумма
-        from=$url; (( i % 2 )) || from=$DSHD_LATEST
+    local part=$1 sum=$2 url=$3 node i=0 total=$(( ${#DSHD_NODES[@]} + 2 )) from opts
+    for node in "" "" "${DSHD_NODES[@]}"; do
+        i=$((i + 1)); from=$url; opts=()
+        (( i != 2 )) || from=$DSHD_LATEST
+        if [[ -n $node ]]; then
+            echo "  Пробую другой узел сети доставки: $node"
+            opts=(--resolve "download.deepseek.com:443:$node")
+        fi
         if [[ -s $part && $(dshd_sha512 "$part") == "$sum" ]]; then return 0; fi
-        if curl -fL -C - --connect-timeout 20 --speed-limit 1000 --speed-time 60 --progress-bar -o "$part" "$from"; then
+        if curl -fL -C - ${opts[@]+"${opts[@]}"} --connect-timeout 20 --speed-limit 1000 --speed-time 60 --progress-bar -o "$part" "$from"; then
             if [[ $(dshd_sha512 "$part") == "$sum" ]]; then return 0; fi
             warn "контрольная сумма не совпала — скачиваю заново"
             rm -f "$part"
         fi
-        if (( i < 5 )); then
-            echo "  Сервер DeepSeek не отдал файл, попытка $((i + 1)) из 5 через $DSHD_RETRY_WAIT с…"
+        if (( i < total )); then
+            echo "  Сервер DeepSeek не отдал файл, попытка $((i + 1)) из $total через $DSHD_RETRY_WAIT с…"
             sleep "$DSHD_RETRY_WAIT"
         fi
     done
@@ -3161,11 +3186,20 @@ install_dsh_desktop() {
         ok "Уже последняя версия: $version"
     else
         mkdir -p "$(dirname "$DSHD_APP")"
-        echo "  Версия $version (около 400 МБ): $url"
-        # В имени — сумма: недокачанный файл другой версии не продолжится
-        part="$DSHD_APP.$(tr -dc 'A-Za-z0-9' <<<"$sum" | cut -c1-10).part"
+        part="$DSHD_APP.$(tr -dc 'A-Za-z0-9' <<<"$sum" | cut -c1-10).part"   # сумма в имени: часть другой версии не продолжится
+        if dshd_find_file "$sum"; then
+            echo "  Версия $version: беру скачанный файл $DSHD_FOUND"
+            cp -f "$DSHD_FOUND" "$part"
+        else
+            echo "  Версия $version (около 400 МБ): $url"
+        fi
         if ! dshd_fetch "$part" "$sum" "$url"; then
-            die "сервер DeepSeek сейчас недоступен. Запустите пункт $(num dsh_desktop) позже — загрузка продолжится. Веб-версия качается с другого сервера: пункты $(num dsh) и $(num dsh_run)"
+            echo
+            echo "  Сервер DeepSeek не отдаёт файл в вашу сеть. Скачайте его в браузере через VPN или на другом компьютере:"
+            echo "    $url"
+            echo "  Положите в папку «Загрузки» (имя не меняйте) и снова запустите пункт $(num dsh_desktop): скрипт найдёт файл и проверит его."
+            echo "  Веб-версия качается с другого сервера: пункты $(num dsh) и $(num dsh_run)."
+            die "приложение DeepSeek Harness не скачалось"
         fi
         chmod +x "$part"
         mv -f "$part" "$DSHD_APP"
