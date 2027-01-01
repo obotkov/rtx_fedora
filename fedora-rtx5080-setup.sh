@@ -33,7 +33,10 @@
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
 #  26. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
 #  27. Кулер Ocypus Iota A62: температура процессора на дисплее (служба с автозапуском)
-#  28. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  28. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
+#      и подключить модели работающих Strata / PolyStrata
+#  29. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / PolyStrata подключается сама, даже если запущена позже
+#  30. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -44,17 +47,18 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 29           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 31           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 28           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 30           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 26 29        — PolyStrata и DeepSeek Harness вместе
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 29 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 31 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -94,8 +98,9 @@ SCRIPT_REPO="${SCRIPT_REPO:-https://github.com/obotkov/rtx_fedora.git}"   # от
 SCRIPT_HOME="${SCRIPT_HOME:-$HOME/rtx_fedora}"   # куда скачать, если скрипт скопирован файлом
 # Порты программ этого установщика — Cut Movie их не занимает:
 # LM Studio 1234, Grafana 3000, llama-server 8080, ComfyUI 8188,
-# VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090, PolyStrata 8120
-CUTMOVIE_RESERVED_PORTS="1234 3000 8080 8090 8120 8188 8428 9100 9835 11434"
+# VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090, PolyStrata 8120,
+# DeepSeek Harness 3080
+CUTMOVIE_RESERVED_PORTS="1234 3000 3080 8080 8090 8120 8188 8428 9100 9835 11434"
 STRATA_REPO="${STRATA_REPO:-https://github.com/architectds/Strata.git}"
 STRATA_PORT="${STRATA_PORT:-8090}"             # у Strata по умолчанию 8080 — он занят llama-server
 STRATA_BUILD="${STRATA_BUILD:-0}"              # 1 — собрать движок форка из исходников (нужен CUDA Toolkit)
@@ -112,6 +117,8 @@ POLYSTRATA_REF="${POLYSTRATA_REF:-latest}"
 POLYSTRATA_FAMILY="${POLYSTRATA_FAMILY:-}"     # сразу эта модель: qwen4, qwen36, glm, gemma4 … (пусто — спросит установщик)
 POLYSTRATA_BASINKV="${POLYSTRATA_BASINKV:-}"   # 1 — BasinKV (длинный контекст в малой видеопамяти), 0 — нет, пусто — спросить
 
+DSH_VERSION="${DSH_VERSION:-latest}"           # DeepSeek Harness: latest, alpha или номер версии
+DSH_PORT="${DSH_PORT:-3080}"
 COOLER_REPO="${COOLER_REPO:-DerKyberTakt/ocypus-a62-linux}"   # драйвер дисплея Ocypus Iota A62
 COOLER_REF="${COOLER_REF:-261b72e02a18ca9c3787e8dd657faded84c58c2d}"   # v0.2.0
 COOLER_SHA256="${COOLER_SHA256:-c66b8a764c8e1267ac183d4aae8abbc29f7fdc4f574b392f0d9c54d05563c066}"
@@ -154,6 +161,7 @@ detect_env() {
     CUTMOVIE_DIR="${CUTMOVIE_DIR:-$DOCS_DIR/cut_movie}"
     STRATA_DIR="${STRATA_DIR:-$DOCS_DIR/Strata}"
     POLYSTRATA_DIR="${POLYSTRATA_DIR:-$DOCS_DIR/PolyStrata}"
+    DSH_WORKDIR="${DSH_WORKDIR:-$DOCS_DIR/dsh}"    # папка, с которой работает агент DeepSeek Harness
 }
 
 # --- sudo и общие настройки перед установкой -----------------------------------
@@ -2146,6 +2154,226 @@ update_self() {
     SELF_NEW="$SCRIPT_PATH"
 }
 
+# --- DeepSeek Harness (dsh): агент с веб-интерфейсом на моделях Strata / PolyStrata -----
+# github.com/deepseek-ai/deepseek-harness, пакет npm @deepseek-ai/dsh (нужен Node 24.22.3+: в Fedora — nodejs24).
+# Модели подключаются отдельным слоем настроек (dsh --patch), свои настройки DSH скрипт не трогает.
+# DSH перечитывает слой на ходу, поэтому модель, запущенная позже, появляется без перезапуска.
+DSH_PREFIX="$HOME/.local/share/dsh-app"
+DSH_JS="$DSH_PREFIX/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+DSH_RUN="$DSH_PREFIX/run-dsh"
+DSH_LAYER="$HOME/.config/rtx_fedora/dsh-models.yml"
+
+dsh_installed() { [[ -f $DSH_JS && -x $DSH_RUN ]]; }
+dsh_version() {
+    sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${DSH_JS%/lib/bin.js}/package.json" 2>/dev/null | head -n1
+}
+
+install_dsh() {
+    step "DeepSeek Harness"
+    # nodejs24 ставится рядом с другими версиями Node (команды node-24 и npm-24); bubblewrap — песочница для команд агента
+    sudo dnf install -y nodejs24 nodejs24-npm bubblewrap
+    if ! node-24 -e 'const [a, b, c] = process.versions.node.split(".").map(Number); process.exit(a == 24 && (b > 22 || (b == 22 && c >= 3)) ? 0 : 1)'; then
+        die "нужен Node 24.22.3 или новее, а установлен $(node-24 --version). Обновите систему: sudo dnf upgrade nodejs24"
+    fi
+
+    # DSH и его модули вызывают просто «node» — даём им нужную версию, не меняя системную
+    mkdir -p "$DSH_PREFIX/node-bin"
+    ln -sfn "$(command -v node-24)" "$DSH_PREFIX/node-bin/node"
+    echo "  Скачиваю @deepseek-ai/dsh@$DSH_VERSION (около 750 МБ на диске)…"
+    PATH="$DSH_PREFIX/node-bin:$PATH" npm-24 install --prefix "$DSH_PREFIX" -g --no-fund --no-audit --no-update-notifier --loglevel=error \
+        "@deepseek-ai/dsh@$DSH_VERSION"
+
+    cat > "$DSH_RUN" <<EOF
+#!/usr/bin/env bash
+# Создан fedora-rtx5080-setup.sh: DeepSeek Harness на Node 24
+export PATH="$DSH_PREFIX/node-bin:\$PATH"
+exec node "$DSH_JS" "\$@"
+EOF
+    chmod +x "$DSH_RUN"
+    # Команда dsh в терминале; чужую с таким же именем не заменяем
+    if [[ ! -e $HOME/.local/bin/dsh && ! -L $HOME/.local/bin/dsh ]] \
+        || [[ $(readlink "$HOME/.local/bin/dsh" 2>/dev/null) == "$DSH_RUN" ]]; then
+        ln -sfn "$DSH_RUN" "$HOME/.local/bin/dsh"
+    else
+        warn "$HOME/.local/bin/dsh уже занят другой программой — не трогаю; DSH запускается пунктом $(num dsh_run)"
+    fi
+    ok "DeepSeek Harness $(dsh_version) установлен"
+    local rc=0
+    dsh_connect || rc=$?
+    (( rc != 1 )) || echo "  Strata и PolyStrata сейчас не запущены: модель подключится сама, когда заработает"
+    echo "  Запуск: пункт $(num dsh_run). Вместе с моделью: «$(num strata_run) $(num dsh_run)» или «$(num polystrata_run) $(num dsh_run)»"
+    NOTES+=("DeepSeek Harness — предварительная версия: агент выполняет команды и меняет файлы. Держите его в отдельной папке ($DSH_WORKDIR).")
+}
+
+# Записывает в слой модели работающих Strata и PolyStrata. Код 1 — ни одна не запущена, 2 — запущена, но
+# не ответила (нужен ключ, модель ещё грузится); в обоих случаях слой не меняется.
+# Печатает подключённые модели, если слой изменился или не задано quiet.
+dsh_connect() {   # dsh_connect [quiet]
+    local app port args=()
+    for app in strata polystrata; do
+        llm_use "$app"
+        port="$(llm_running_port)"
+        if [[ -n $port ]]; then args+=("$app" "$L_NAME" "$port"); fi
+    done
+    (( ${#args[@]} > 0 )) || return 1
+    dsh_keys
+    python3 - "$DSH_LAYER" "${1:-}" "${args[@]}" <<'PY'
+import json, os, sys, urllib.error, urllib.request
+
+path, quiet, rest = sys.argv[1], sys.argv[2] == "quiet", sys.argv[3:]
+rows, lines, default = [], [], None
+for app, title, port in zip(rest[::3], rest[1::3], rest[2::3]):
+    env = f"RTX_DSH_{app.upper()}_KEY"
+    base = f"http://127.0.0.1:{port}/v1"
+    req = urllib.request.Request(base + "/models", headers={"Authorization": "Bearer " + os.environ[env]})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.load(r).get("data", [])
+    except urllib.error.HTTPError as e:
+        if not quiet:
+            hint = f"нужен ключ: {app.upper()}_API_KEY=ключ перед запуском скрипта" if e.code in (401, 403) else f"ответ {e.code}"
+            print(f"  ! {title} (порт {port}): {hint}")
+        continue
+    except (OSError, ValueError) as e:
+        if not quiet:
+            print(f"  ! {title} (порт {port}): не отвечает ({e})")
+        continue
+    models = []
+    for m in data:
+        arch = m.get("architecture") or {}
+        ctx = int(m.get("context_length") or 0)
+        # Модели картинок и повторные имена (alias) агенту не нужны
+        if "text" not in arch.get("output_modalities", ["text"]) or m.get("alias_of") or ctx <= 0:
+            continue
+        # Ответ — не больше четверти контекста, иначе для разговора не останется места
+        cap = max(4096, ctx // 4)
+        out = int((m.get("limit") or {}).get("output") or 0)
+        entry = {"id": m["id"], "contextWindow": ctx, "maxTokens": min(cap, out) if out > 0 else cap}
+        if "image" in arch.get("input_modalities", []):
+            entry["input"] = ["text", "image"]
+        models.append(entry)
+        lines.append(f"  ✔ {title}: {m['id']}, контекст {ctx // 1024}K")
+        if ctx < 65536:
+            lines.append("  ! контекст меньше 64K: служебный текст DSH занимает заметную его часть, а автосжатие разговора\n"
+                         f"    не включится. Увеличить: остановите {title} и в её папке выполните ./setup.sh --setup --context 65536")
+        default = default or {"provider": app, "model": m["id"]}
+    if models:
+        rows.append({"id": f"llm-rtx-{app}", "name": "@deepseek-ai/dsh-llm-pi-ai/provider",
+                     "config": {"provider": app, "displayName": title, "apiKeyEnv": env,
+                                "api": "openai-completions", "baseURL": base, "models": models}})
+if not rows:
+    sys.exit(2)
+layer = [{"insert": rows}, {"id": "agent-default-model", "config": default}]
+# JSON — это тоже YAML
+text = ("# Создан fedora-rtx5080-setup.sh: модели работающих Strata / PolyStrata для DeepSeek Harness.\n"
+        "# Перезаписывается при подключении; свои настройки — в ~/.dsh/profiles/web/cordis.patch.yml\n"
+        + json.dumps(layer, ensure_ascii=False, indent=2) + "\n")
+try:
+    old = open(path, encoding="utf-8").read()
+except OSError:
+    old = ""
+if text != old:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+if text != old or not quiet:
+    print("\n".join(lines))
+PY
+}
+
+# Ключи серверов — через окружение, в файл не пишутся. Без ключа DSH не отправляет запрос, поэтому «local».
+dsh_keys() {
+    export RTX_DSH_STRATA_KEY="${STRATA_API_KEY:-local}" RTX_DSH_POLYSTRATA_KEY="${POLYSTRATA_API_KEY:-local}"
+}
+
+# Перед запуском: слой, рабочая папка, порт (DSH_USE_PORT). Код 1 — запускать нельзя.
+DSH_USE_PORT=""
+dsh_prepare() {   # dsh_prepare [модель, которая запускается следом]
+    if ! dsh_installed; then
+        warn "DeepSeek Harness ещё не установлен — выберите пункт $(num dsh)"
+        return 1
+    fi
+    if ! DSH_USE_PORT="$(L_PORT=$DSH_PORT; llm_free_port)"; then
+        warn "нет свободного порта в диапазоне $DSH_PORT–$((DSH_PORT + 20))"
+        return 1
+    fi
+    dsh_keys
+    mkdir -p "$DSH_WORKDIR" "$(dirname "$DSH_LAYER")"
+    local rc=0
+    dsh_connect || rc=$?
+    # Старый слой указывал бы на остановленный сервер
+    (( rc == 0 )) || echo '[]' > "$DSH_LAYER"
+    if (( rc == 1 )) && [[ -n ${1:-} ]]; then
+        echo "  Модель подключится к DeepSeek Harness сама, когда загрузится"
+    elif (( rc == 1 )); then
+        echo "  Strata и PolyStrata не запущены. Запустите модель (пункт $(num strata_run) или $(num polystrata_run), можно"
+        echo "  в другом окне) — она подключится сама за несколько секунд после загрузки"
+    fi
+}
+
+# Пока работает DSH: раз в 10 с смотрим, не появилась ли новая модель
+DSH_WATCH_PID=""
+dsh_watch() {
+    (
+        set +eE; trap - ERR EXIT INT
+        while sleep 10 && kill -0 "$$" 2>/dev/null; do dsh_connect quiet; done
+    ) &
+    DSH_WATCH_PID=$!
+}
+dsh_watch_stop() {
+    [[ -n $DSH_WATCH_PID ]] || return 0
+    kill "$DSH_WATCH_PID" 2>/dev/null || true
+    wait "$DSH_WATCH_PID" 2>/dev/null || true
+    DSH_WATCH_PID=""
+}
+
+start_dsh() {
+    step "Запуск DeepSeek Harness (Ctrl+C — остановить и вернуться в меню)"
+    dsh_prepare || return 0
+    [[ $DSH_USE_PORT == "$DSH_PORT" ]] || echo "  Порт $DSH_PORT занят — использую $DSH_USE_PORT"
+    echo "  Рабочая папка: $DSH_WORKDIR. Открывайте ссылку целиком, вместе с token: без него DSH не пустит."
+    echo
+    dsh_watch
+    trap ':' INT
+    (cd "$DSH_WORKDIR" && exec "$DSH_RUN" --profile web --patch "$DSH_LAYER" --port "$DSH_USE_PORT") || true
+    trap - INT
+    dsh_watch_stop
+    echo
+    ok "DeepSeek Harness остановлен"
+}
+
+# В фоне — когда в этом же окне работает Strata, PolyStrata или ComfyUI
+DSH_BG_PID=""
+start_dsh_bg() {   # start_dsh_bg [модель, которая запускается следом]
+    local log="$HOME/.cache/dsh.log" i
+    step "DeepSeek Harness запускается в фоне (лог: $log)"
+    dsh_prepare "${1:-}" || return 0
+    mkdir -p "$(dirname "$log")"
+    (cd "$DSH_WORKDIR" && exec "$DSH_RUN" --profile web --patch "$DSH_LAYER" --port "$DSH_USE_PORT") >"$log" 2>&1 &
+    DSH_BG_PID=$!
+    for (( i = 0; i < 30; i++ )); do
+        if grep -q 'http://' "$log" 2>/dev/null || ! kill -0 "$DSH_BG_PID" 2>/dev/null; then break; fi
+        sleep 1
+    done
+    if kill -0 "$DSH_BG_PID" 2>/dev/null; then
+        sed -n 's/^dsh web: /  /p' "$log"
+        ok "DeepSeek Harness работает в фоне; остановится вместе с основным сервером"
+        dsh_watch
+    else
+        warn "DeepSeek Harness не запустился:"; tail -n 8 "$log" >&2 || true
+        DSH_BG_PID=""
+    fi
+}
+stop_dsh_bg() {
+    dsh_watch_stop
+    [[ -n $DSH_BG_PID ]] || return 0
+    kill "$DSH_BG_PID" 2>/dev/null || true
+    wait "$DSH_BG_PID" 2>/dev/null || true
+    DSH_BG_PID=""
+    ok "DeepSeek Harness остановлен"
+}
+
 # --- Кулер Ocypus Iota A62: температура процессора на дисплее ---------------------
 # Драйвер — один файл на Python без зависимостей: github.com/DerKyberTakt/ocypus-a62-linux (MIT).
 # Проект для A40 (moyunkz/ocypus-a40-digital-linux) здесь не подходит: у A62 тот же USB-код, но в пакете
@@ -2287,10 +2515,10 @@ EOF
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run cooler self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run cooler dsh dsh_run self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata cooler)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 29 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata cooler dsh)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 31 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -2390,6 +2618,18 @@ step_title() {
             else
                 echo "Кулер Ocypus Iota A62: включить температуру процессора на дисплее"
             fi ;;
+        dsh)
+            if dsh_installed; then
+                echo "DeepSeek Harness — обновить и подключить модели Strata / PolyStrata (сейчас $(dsh_version))"
+            else
+                echo "DeepSeek Harness — агент с веб-интерфейсом на моделях Strata / PolyStrata: установить"
+            fi ;;
+        dsh_run)
+            if dsh_installed; then
+                echo "▶ Запустить DeepSeek Harness с моделью Strata / PolyStrata (порт ${DSH_PORT}+)"
+            else
+                echo "▶ Запустить DeepSeek Harness — сначала установите (пункт $(num dsh))"
+            fi ;;
         self_update)
             if self_is_clone; then
                 if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
@@ -2418,6 +2658,7 @@ step_installed() {
         strata)      llm_installed strata ;;
         polystrata)  llm_installed polystrata ;;
         cooler)      systemctl is-enabled ocypus-a62.service ;;
+        dsh)         dsh_installed ;;
         cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
         *)           false ;;
     esac >/dev/null 2>&1
@@ -2427,7 +2668,7 @@ step_installed() {
 step_is_action() {
     case $1 in
         comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop|ollama_toggle) return 0 ;;
-        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|polystrata_run|self_update) return 0 ;;
+        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|polystrata_run|dsh_run|self_update) return 0 ;;
     esac
     return 1
 }
@@ -2475,6 +2716,7 @@ run_step() {
         strata)           install_llm strata ;;
         polystrata)       install_llm polystrata ;;
         cooler)           install_cooler ;;
+        dsh)              install_dsh ;;
     esac
 }
 
@@ -2733,7 +2975,7 @@ run_selected() {
 # Выполняет SELECTED: установки (с подтверждением и логом), затем запуск ComfyUI, если выбран.
 # DID_RUN=1 — если что-то устанавливалось.
 do_selection() {
-    local comfy_mode="" cut_run=0 llm_run="" s rest=()
+    local comfy_mode="" cut_run=0 dsh_run=0 llm_run="" s rest=()
     if is_selected self_update; then
         # Сначала обновляем сам скрипт; остальные пункты — уже в новой версии (номера могли измениться)
         (( ${#SELECTED[@]} == 1 )) || warn "сначала обновляю скрипт — остальные пункты выберите снова в обновлённом меню"
@@ -2749,6 +2991,7 @@ do_selection() {
             cutmovie_run) cut_run=1 ;;
             strata_run)   [[ -n $llm_run ]] || llm_run=strata ;;
             polystrata_run) llm_run=polystrata ;;
+            dsh_run)      dsh_run=1 ;;
             *)            rest+=("$s") ;;
         esac
     done
@@ -2770,10 +3013,21 @@ do_selection() {
         run_selected
     fi
     (( LAST_RC == 0 )) || return 0
-    # В этом окне работает один сервер (ComfyUI или Strata); Cut Movie при этом — в фоне на своём порту
+    # Модель уже работает (в другом окне) — здесь нужен только DeepSeek Harness
+    if [[ $dsh_run == 1 && -n $llm_run ]]; then
+        llm_use "$llm_run"
+        if [[ -n $(llm_running_port) ]]; then llm_run=""; fi
+    fi
+    # В этом окне работает один сервер (ComfyUI или Strata); Cut Movie и DeepSeek Harness при этом — в фоне
     if [[ -n $comfy_mode || -n $llm_run ]]; then
         (( cut_run == 0 )) || start_cutmovie_bg
+        (( dsh_run == 0 )) || start_dsh_bg "$llm_run"
         if [[ -n $llm_run ]]; then start_llm "$llm_run"; else start_comfyui "$comfy_mode"; fi
+        stop_dsh_bg
+        stop_cutmovie_bg
+    elif (( dsh_run == 1 )); then
+        (( cut_run == 0 )) || start_cutmovie_bg
+        start_dsh
         stop_cutmovie_bg
     elif (( cut_run == 1 )); then
         start_cutmovie

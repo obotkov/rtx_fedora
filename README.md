@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (28). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (30). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -59,8 +59,10 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 25 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
 | 26 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
 | 27 | Кулер Ocypus Iota A62: температура процессора на дисплее |
-| 28 | Обновить этот скрипт с GitHub |
-| 29 | Всё по умолчанию (1 2 3 4 7 8) |
+| 28 | DeepSeek Harness ([deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)): установить / обновить и подключить модели работающих Strata / PolyStrata |
+| 29 | ▶ Запуск DeepSeek Harness с моделью Strata / PolyStrata |
+| 30 | Обновить этот скрипт с GitHub |
+| 31 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
@@ -69,6 +71,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 ./fedora-rtx5080-setup.sh 21 22     # обновить Cut Movie и запустить
 ./fedora-rtx5080-setup.sh 13        # остановить мониторинг
 ./fedora-rtx5080-setup.sh 10        # запустить / остановить Ollama
+./fedora-rtx5080-setup.sh 26 29     # PolyStrata и DeepSeek Harness вместе
 ```
 
 ## Порты
@@ -81,6 +84,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | Cut Movie | 8000+ |
 | Strata | 8090+ (у самой Strata по умолчанию 8080 — он занят llama-server) |
 | PolyStrata | 8120+ (тоже 8080 по умолчанию) |
+| DeepSeek Harness | 3080+ (только этот компьютер) |
 | llama-server | 8080 |
 | ComfyUI | 8188 |
 | LM Studio | 1234 |
@@ -117,6 +121,25 @@ POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 25   # с
 
 BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, до 256K, почти без роста видеопамяти: история
 разговора уходит в RAM. Скрипт спрашивает о нём при установке новой модели.
+
+## DeepSeek Harness
+
+Пункт 28 ставит агента [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, пакет npm
+`@deepseek-ai/dsh`) и Node 24 из Fedora рядом с другими версиями Node. Пункт 29 открывает его веб-интерфейс.
+
+- Одной командой вместе с моделью: `24 29` (Strata) или `26 29` (PolyStrata). Модель работает в окне, DSH — в фоне.
+- Если модель уже запущена в другом окне, достаточно пункта 29. Если запустить её позже, она подключится сама.
+- Имя модели, размер контекста и поддержка картинок берутся у работающего сервера. Новые сессии начинаются с этой модели.
+- Нужен контекст от 64K: служебный текст DSH большой, а автосжатие разговора на меньшем окне не включается.
+- Агент выполняет команды и меняет файлы, а сам проект — предварительная версия без аудита безопасности.
+  Поэтому он работает в отдельной папке `~/Documents/dsh` и доступен только с этого компьютера.
+
+Модели подключаются слоем `~/.config/rtx_fedora/dsh-models.yml`; свои настройки DSH (`~/.dsh`) скрипт не меняет.
+
+```bash
+DSH_WORKDIR=~/projects/site ./fedora-rtx5080-setup.sh 29   # другая рабочая папка
+DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 28        # конкретная версия
+```
 
 ## Кулер Ocypus Iota A62
 
