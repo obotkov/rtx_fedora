@@ -28,15 +28,18 @@
 #      порт 8000, а если занят — следующий свободный
 #  23. Strata (github.com/architectds/Strata): Qwen3.8-Flash-Next 125B на одной видеокарте → ~/Documents/Strata
 #  24. ▶ Запуск Strata: внутренний и внешний адрес (локальная сеть); порт 8090, а если занят — следующий
-#  25. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
+#  25. Basalt (github.com/jesdga95/basalt; для RTX 40 — форк KurrynDev13/Basalt-Ada): Qwen4, Gemma 4,
+#      Mistral 5 Nano, Qwen3.8-Flash-Next → ~/Documents/Basalt; последний релиз, повторный запуск обновляет
+#  26. ▶ Запуск Basalt: внутренний и внешний адрес (локальная сеть), вход по ключу; порт 8150, а если занят — следующий
+#  27. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
 #      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
-#  26. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
-#  27. Кулер Ocypus Iota A62: температура процессора на дисплее (служба с автозапуском)
-#  28. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
-#      и подключить модели работающих Strata / PolyStrata
-#  29. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / PolyStrata подключается сама, даже если запущена позже
-#  30. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  28. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
+#  29. Кулер Ocypus Iota A62: температура процессора на дисплее (служба с автозапуском)
+#  30. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
+#      и подключить модели работающих Strata / Basalt / PolyStrata
+#  31. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
+#  32. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -47,18 +50,18 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 31           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 33           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 30           — обновить сам скрипт
-#      ./fedora-rtx5080-setup.sh 26 29        — PolyStrata и DeepSeek Harness вместе
+#      ./fedora-rtx5080-setup.sh 32           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 26 31        — Basalt и DeepSeek Harness вместе
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 31 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 33 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -99,13 +102,21 @@ SCRIPT_HOME="${SCRIPT_HOME:-$HOME/rtx_fedora}"   # куда скачать, ес
 # Порты программ этого установщика — Cut Movie их не занимает:
 # LM Studio 1234, Grafana 3000, llama-server 8080, ComfyUI 8188,
 # VictoriaMetrics 8428, node_exporter 9100, nvidia_gpu_exporter 9835, Ollama 11434, Strata 8090, PolyStrata 8120,
-# DeepSeek Harness 3080
-CUTMOVIE_RESERVED_PORTS="1234 3000 3080 8080 8090 8120 8188 8428 9100 9835 11434"
+# Basalt 8150, DeepSeek Harness 3080
+CUTMOVIE_RESERVED_PORTS="1234 3000 3080 8080 8090 8120 8150 8188 8428 9100 9835 11434"
 STRATA_REPO="${STRATA_REPO:-https://github.com/architectds/Strata.git}"
 STRATA_PORT="${STRATA_PORT:-8090}"             # у Strata по умолчанию 8080 — он занят llama-server
 STRATA_BUILD="${STRATA_BUILD:-0}"              # 1 — собрать движок форка из исходников (нужен CUDA Toolkit)
 STRATA_API_KEY="${STRATA_API_KEY:-}"           # ключ для доступа из сети (пусто — без ключа)
 STRATA_MIN_FREE_GB="${STRATA_MIN_FREE_GB:-90}" # модели занимают 70–120 ГБ
+# Basalt: пусто — репозиторий под видеокарту (RTX 50 — jesdga95/basalt, RTX 40 — KurrynDev13/Basalt-Ada)
+BASALT_REPO="${BASALT_REPO:-}"
+BASALT_REF="${BASALT_REF:-latest}"             # latest — последний релиз или тег, например v0.12.0
+BASALT_PORT="${BASALT_PORT:-8150}"             # у Basalt по умолчанию тоже 8080
+BASALT_API_KEY="${BASALT_API_KEY:-}"           # пусто — ключ создаётся сам (папка Basalt, файл api_key)
+BASALT_MODEL="${BASALT_MODEL:-}"               # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
+BASALT_CONTEXT="${BASALT_CONTEXT:-131072}"     # контекст для новых моделей, токенов
+BASALT_CUBLAS="${BASALT_CUBLAS:-13.0.2.14}"    # cuBLAS 13.0.2 — с ней собраны релизы Basalt
 POLYSTRATA_REPO="${POLYSTRATA_REPO:-https://github.com/simplexai-labs/PolyStrata.git}"
 POLYSTRATA_PORT="${POLYSTRATA_PORT:-8120}"     # у PolyStrata по умолчанию тоже 8080
 POLYSTRATA_BUILD="${POLYSTRATA_BUILD:-0}"
@@ -160,6 +171,7 @@ detect_env() {
     fi
     CUTMOVIE_DIR="${CUTMOVIE_DIR:-$DOCS_DIR/cut_movie}"
     STRATA_DIR="${STRATA_DIR:-$DOCS_DIR/Strata}"
+    BASALT_DIR="${BASALT_DIR:-$DOCS_DIR/Basalt}"
     POLYSTRATA_DIR="${POLYSTRATA_DIR:-$DOCS_DIR/PolyStrata}"
     DSH_WORKDIR="${DSH_WORKDIR:-$DOCS_DIR/dsh}"    # папка, с которой работает агент DeepSeek Harness
 }
@@ -1731,7 +1743,10 @@ stop_cutmovie_bg() {
 # поэтому Strata запускается с STRATA_PORT (8090+), PolyStrata — с POLYSTRATA_PORT (8120+).
 # Обе забирают почти всю видеопамять: одновременно их (и ComfyUI) лучше не запускать.
 
-# Выбрать проект: llm_use strata|polystrata → переменные L_*
+LLM_APPS=(strata basalt polystrata)
+llm_title() { case $1 in strata) echo Strata ;; basalt) echo Basalt ;; polystrata) echo PolyStrata ;; esac; }
+
+# Выбрать проект: llm_use strata|basalt|polystrata → переменные L_*
 llm_use() {
     L_APP=$1
     case $1 in
@@ -1743,6 +1758,9 @@ llm_use() {
             L_NAME=PolyStrata; L_DIR=$POLYSTRATA_DIR; L_REPO=$POLYSTRATA_REPO; L_PORT=$POLYSTRATA_PORT
             L_MIN_GB=$POLYSTRATA_MIN_FREE_GB; L_BUILD=$POLYSTRATA_BUILD; L_KEY=$POLYSTRATA_API_KEY
             L_DATA=PolyStrata-data; L_SIZE="11–181 ГБ, смотря какая модель"; L_OTHER=strata; L_REF=$POLYSTRATA_REF ;;
+        basalt)   # ставится и запускается своими функциями; общие — порт, адреса, firewalld
+            L_NAME=Basalt; L_DIR=$BASALT_DIR; L_REPO=$BASALT_REPO; L_PORT=$BASALT_PORT
+            L_MIN_GB=0; L_BUILD=0; L_KEY=""; L_DATA=""; L_SIZE=""; L_OTHER=""; L_REF=$BASALT_REF ;;
     esac
     # Настройки моделей: в папке terminal/ (PolyStrata, новые версии Strata) или в корне (старые)
     if [[ -f $L_DIR/terminal/setup.py ]]; then L_CFG=$L_DIR/terminal; else L_CFG=$L_DIR; fi
@@ -1829,8 +1847,9 @@ llm_models() {
 }
 strata_models() { llm_use strata; llm_models; }
 
-llm_installed() {   # llm_installed strata|polystrata
+llm_installed() {   # llm_installed strata|basalt|polystrata
     llm_use "$1"
+    if [[ $1 == basalt ]]; then basalt_installed; return; fi
     [[ -f $L_DIR/setup.sh && -n $(llm_models) ]]
 }
 
@@ -1896,6 +1915,20 @@ llm_running_port() {
     return 0
 }
 
+# Вторая большая модель рядом не поместится в видеопамять: llm_check_busy <проект, который запускаем>.
+# Код 1 — пользователь передумал.
+llm_check_busy() {
+    local app port
+    for app in "${LLM_APPS[@]}"; do
+        [[ $app != "$1" ]] || continue
+        llm_use "$app"; port="$(llm_running_port)"; llm_use "$1"
+        [[ -n $port ]] || continue
+        warn "уже работает $(llm_title "$app") (порт $port) — вдвоём им не хватит видеопамяти; сначала остановите её (Ctrl+C в её окне)"
+        ask_yes "Всё равно запустить $L_NAME?" 0 || return 1
+    done
+    return 0
+}
+
 # Первый свободный порт (порты других программ установщика пропускаются)
 llm_free_port() {
     local p reserved=" $CUTMOVIE_RESERVED_PORTS "
@@ -1906,6 +1939,9 @@ llm_free_port() {
     done
     return 1
 }
+
+# Слушает ли порт не только этот компьютер (т.е. доступен ли из сети)
+bound_lan_port() { ss -Htln "sport = :$1" 2>/dev/null | awk '{print $4}' | grep -qvE '^(127\.|\[::1\]|::1)'; }
 
 # Ссылки: внутренняя (этот компьютер) и внешняя (другие устройства в локальной сети)
 llm_links() {   # llm_links ПОРТ 1|0(доступ из сети)
@@ -2048,7 +2084,7 @@ install_llm() {
 
 # Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню. start_llm strata|polystrata
 start_llm() {
-    local port args=() other
+    local port args=()
     if ! llm_installed "$1"; then
         warn "$L_NAME ещё не установлена — выберите пункт $(num "$L_APP")"
         return 0
@@ -2061,13 +2097,7 @@ start_llm() {
         llm_links "$port" "$lan"
         return 0
     fi
-    # Вторая большая модель рядом не поместится в видеопамять
-    other=$L_OTHER
-    llm_use "$other"; port="$(llm_running_port)"; llm_use "$1"
-    if [[ -n $port ]]; then
-        warn "уже работает $([[ $other == strata ]] && echo Strata || echo PolyStrata) (порт $port) — вдвоём им не хватит видеопамяти; сначала остановите её (Ctrl+C в её окне)"
-        ask_yes "Всё равно запустить $L_NAME?" 0 || return 0
-    fi
+    llm_check_busy "$1" || return 0
     if ! port="$(llm_free_port)"; then
         warn "нет свободного порта в диапазоне $L_PORT–$((L_PORT + 20))"
         return 0
@@ -2097,6 +2127,296 @@ start_llm() {
     close_llm_port
     echo
     ok "$L_NAME остановлена"
+}
+
+# --- Basalt: ещё один движок для больших моделей ------------------------------------
+#   RTX 50 (Blackwell, sm_120)  github.com/jesdga95/basalt           — исходный проект
+#   RTX 40 (Ada, sm_89)         github.com/KurrynDev13/Basalt-Ada    — его форк; на RTX 50 не запускается
+# Ставится готовый релиз (ничего не собирается). В папке Basalt: app/ — движок и его Python-окружение,
+# models/ — модели (.basalt), cublas/ — библиотека cuBLAS, если её нет в системе, basalt_config.json —
+# настройки моделей (скрипт только добавляет новые), api_key — ключ доступа.
+# ключ|название|репозиторий Hugging Face|файл|ГБ|--kv|описание
+BASALT_MODELS=(
+    "qwen4|Qwen4-35B-A3B|jesdga/Qwen4-35B-A3B-Basalt|Qwen4-35B-A3B-NVFP4.basalt|32|int8|основная сборка авторов; часть модели — в RAM"
+    "qwen4-stq|Qwen4-35B-A3B (сжатая)|florian862-art/Qwen4-35B-A3B-STQ-Basalt|Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt|27|int8|сборка сообщества под 16 ГБ видеопамяти; точность ниже"
+    "gemma4|Gemma 4 26B A4B|jesdga/Gemma-4-Basalt|Gemma-4-26B-A4B-it-NVFP4-F8.basalt|18|fp8|самая маленькая загрузка"
+    "mistral5|Mistral 5 Nano 95B|jesdga/Mistral-5-Nano-Basalt|Mistral-5-Nano-Preview-MXFP4.basalt|56|fp8|нужно около 60 ГБ RAM"
+    "flash-next|Qwen3.8-Flash-Next 125B|jesdga/Qwen3.8-Flash-Next-Basalt|Qwen3.8-FN-UD-IQ3_XXS.basalt|82|int8|та же модель, что в Strata, но файл свой; займёт почти всю RAM"
+)
+
+basalt_version() { cat "$BASALT_DIR/app/.release" 2>/dev/null || echo "?"; }
+# Скачанные модели из списка — их ключи
+basalt_models() {
+    local m key file
+    for m in "${BASALT_MODELS[@]}"; do
+        IFS='|' read -r key _ _ file _ <<< "$m"
+        if [[ -f $BASALT_DIR/models/$file ]]; then echo "$key"; fi
+    done
+    return 0
+}
+basalt_installed() {
+    [[ -x $BASALT_DIR/app/bin/basalt && -x $BASALT_DIR/app/.venv/bin/python && -s $BASALT_DIR/basalt_config.json ]]
+}
+basalt_key() {
+    if [[ -n $BASALT_API_KEY ]]; then echo "$BASALT_API_KEY"; else head -n1 "$BASALT_DIR/api_key" 2>/dev/null || true; fi
+}
+
+# Репозиторий под видеокарту → BASALT_SLUG. Код 1 — карта не подходит.
+BASALT_SLUG=""
+basalt_pick_repo() {
+    local cap
+    if [[ -n $BASALT_REPO ]]; then
+        BASALT_SLUG="$(L_REPO=$BASALT_REPO llm_slug)"; return 0
+    fi
+    cap="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d ' ' || true)"
+    case $cap in
+        8.9)  BASALT_SLUG=KurrynDev13/Basalt-Ada ;;
+        12.*) BASALT_SLUG=jesdga95/basalt ;;
+        [0-9]*) warn "Basalt работает только на RTX 40 и RTX 50 (архитектура этой карты: $cap)"; return 1 ;;
+        *)    BASALT_SLUG=jesdga95/basalt   # драйвер ещё не загружен; скрипт рассчитан на RTX 5080
+              warn "драйвер NVIDIA не работает (nvidia-smi) — Basalt нужен драйвер 580+: пункт $(num nvidia) и перезагрузка" ;;
+    esac
+}
+
+# «тег адрес sha256» архива для Linux x64; пусто — GitHub не ответил или такого релиза нет
+basalt_release() {
+    local what=latest
+    [[ $BASALT_REF == latest ]] || what="tags/$BASALT_REF"
+    curl -fsSL --max-time 20 "https://api.github.com/repos/$BASALT_SLUG/releases/$what" 2>/dev/null | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for a in d["assets"]:
+    if a["name"].endswith("-linux-x64.tar.gz"):
+        print(d["tag_name"], a["browser_download_url"], (a.get("digest") or "").removeprefix("sha256:") or "-")
+        break' 2>/dev/null || true
+}
+
+# Движок: скачать релиз, проверить сумму, поставить Python-окружение. Старая версия остаётся, пока новая не готова.
+basalt_install_app() {
+    local dir=$BASALT_DIR tag url sha tmp now want
+    read -r tag url sha <<< "$(basalt_release)" || true
+    now="$(basalt_version)"
+    if [[ -z $tag ]]; then
+        [[ -x $dir/app/.venv/bin/python ]] || die "не удалось получить релиз Basalt ($BASALT_REF) с github.com/$BASALT_SLUG"
+        warn "не удалось узнать о релизе $BASALT_REF (нет сети?) — оставляю $now"
+        return 0
+    fi
+    want="$BASALT_SLUG $tag"
+    if [[ $now == "$want" && -x $dir/app/.venv/bin/python ]]; then
+        ok "Basalt $tag — уже эта версия"
+        return 0
+    fi
+    echo "  Скачиваю Basalt $tag (github.com/$BASALT_SLUG)…"
+    tmp="$dir/.download"
+    rm -rf "$tmp"; mkdir -p "$tmp/app"
+    curl -fL --progress-bar -o "$tmp/basalt.tar.gz" "$url"
+    if [[ $sha != - ]]; then
+        echo "$sha  $tmp/basalt.tar.gz" | sha256sum -c --quiet - || die "контрольная сумма Basalt не совпала — запустите пункт ещё раз"
+    fi
+    tar -xzf "$tmp/basalt.tar.gz" -C "$tmp/app" --strip-components=1
+    [[ -x $tmp/app/bin/basalt ]] || die "в архиве Basalt нет программы bin/basalt"
+
+    rm -rf "$dir/app.old"
+    [[ ! -d $dir/app ]] || mv "$dir/app" "$dir/app.old"
+    mv "$tmp/app" "$dir/app"
+    rm -rf "$tmp"
+    echo "  Python-окружение…"
+    if ! (cd "$dir/app" && uv sync --locked --quiet); then
+        rm -rf "$dir/app"
+        [[ ! -d $dir/app.old ]] || mv "$dir/app.old" "$dir/app"
+        die "не удалось поставить Python-пакеты Basalt — причина выше$([[ ! -d $dir/app ]] || echo "; осталась прежняя версия")"
+    fi
+    echo "$want" > "$dir/app/.release"
+    rm -rf "$dir/app.old"
+    ok "Basalt $tag"
+}
+
+# cuBLAS 13: системная (CUDA Toolkit), иначе — пакет NVIDIA с PyPI в папку Basalt
+BASALT_CUBLAS_SUB=cublas/nvidia/cu13/lib
+basalt_install_cublas() {
+    if [[ $(ldconfig -p 2>/dev/null) == *libcublas.so.13* ]]; then
+        ok "cuBLAS 13 есть в системе"
+    elif [[ -e $BASALT_DIR/$BASALT_CUBLAS_SUB/libcublas.so.13 ]]; then
+        ok "cuBLAS 13 уже скачана"
+    else
+        echo "  Скачиваю cuBLAS $BASALT_CUBLAS (библиотека NVIDIA, несколько сотен МБ)…"
+        uv pip install --quiet --python "$BASALT_DIR/app/.venv/bin/python" --target "$BASALT_DIR/cublas" "nvidia-cublas==$BASALT_CUBLAS"
+        [[ -e $BASALT_DIR/$BASALT_CUBLAS_SUB/libcublas.so.13 ]] || die "в пакете nvidia-cublas нет libcublas.so.13"
+        ok "cuBLAS $BASALT_CUBLAS"
+    fi
+}
+
+# Запуск программы basalt с нужной cuBLAS
+basalt_cmd() {
+    local libs=${LD_LIBRARY_PATH:-}
+    [[ ! -d $BASALT_DIR/$BASALT_CUBLAS_SUB ]] || libs="$BASALT_DIR/$BASALT_CUBLAS_SUB${libs:+:$libs}"
+    (cd "$BASALT_DIR/app" && exec env ${libs:+"LD_LIBRARY_PATH=$libs"} bin/basalt "$@")
+}
+
+# Выбор модели → строка из BASALT_MODELS в BASALT_PICK (пусто — пропустить)
+BASALT_PICK=""
+basalt_choose_model() {
+    local i m key name file gb note ans mark
+    BASALT_PICK=""
+    if [[ -n $BASALT_MODEL ]]; then
+        for m in "${BASALT_MODELS[@]}"; do
+            if [[ ${m%%|*} == "$BASALT_MODEL" ]]; then BASALT_PICK=$m; return 0; fi
+        done
+        warn "нет модели «$BASALT_MODEL»; есть: $(printf '%s\n' "${BASALT_MODELS[@]}" | cut -d'|' -f1 | paste -sd ' ' -)"
+    fi
+    if [[ ! -t 0 ]]; then BASALT_PICK=${BASALT_MODELS[0]}; return 0; fi
+    echo
+    echo "  Модели (видеокарта и RAM работают вместе, поэтому модель может быть больше видеопамяти):"
+    for i in "${!BASALT_MODELS[@]}"; do
+        IFS='|' read -r key name _ file gb _ note <<< "${BASALT_MODELS[i]}"
+        mark=""; [[ ! -f $BASALT_DIR/models/$file ]] || mark=" [скачана]"
+        echo "    $((i + 1))) $name — $gb ГБ, $note$mark"
+    done
+    echo "    0) не скачивать сейчас"
+    while true; do
+        read -r -p "  Какую модель? [1]: " ans || ans=0
+        ans=${ans:-1}
+        if [[ $ans == 0 ]]; then return 0; fi
+        if [[ $ans =~ ^[1-9]$ ]] && (( ans <= ${#BASALT_MODELS[@]} )); then
+            BASALT_PICK=${BASALT_MODELS[ans-1]}; return 0
+        fi
+        echo "  Введите число от 0 до ${#BASALT_MODELS[@]}"
+    done
+}
+
+# Скачать выбранную модель и записать её первой в basalt_config.json (первая загружается при запуске)
+basalt_add_model() {
+    local key name repo file gb kv free_gb
+    IFS='|' read -r key name repo file gb kv _ <<< "$BASALT_PICK"
+    if [[ ! -f $BASALT_DIR/models/$file ]]; then
+        free_gb="$(df -Pk "$BASALT_DIR" | awk 'NR==2 {print int($4 / 1048576)}')"
+        if [[ -n $free_gb ]] && (( free_gb < gb + 5 )); then
+            warn "на диске свободно ${free_gb} ГБ, а $name занимает $gb ГБ"
+            ask_yes "Всё равно скачать?" 0 || return 0
+        fi
+        echo "  Скачиваю $name ($gb ГБ) с huggingface.co/$repo…"
+        if ! uv tool run --from huggingface-hub hf download "$repo" "$file" --local-dir "$BASALT_DIR/models" \
+            || [[ ! -f $BASALT_DIR/models/$file ]]; then
+            warn "модель не скачалась — запустите пункт $(num basalt) ещё раз (загрузка продолжится)"
+            return 0
+        fi
+    fi
+    python3 - "$BASALT_DIR/basalt_config.json" "$key" "models/$file" "$kv" "$BASALT_CONTEXT" <<'PY' || return 0
+import json, os, sys
+path, alias, model, kv, ctx = sys.argv[1:]
+cfg = {"version": 2, "models": []}
+if os.path.exists(path) and os.path.getsize(path):
+    try:
+        cfg = json.load(open(path, encoding="utf-8"))
+        cfg["models"]
+    except (ValueError, KeyError, TypeError):
+        # файл правили руками (например, есть комментарии //) — не затираем
+        print(f"  ! {path} изменён вручную — добавьте модель сами: " +
+              json.dumps({"model": model, "alias": alias, "kv": kv, "max-context": int(ctx), "vision": "dynamic"}))
+        sys.exit(1)
+old = [m for m in cfg["models"] if m.get("model") == model]
+entry = old[0] if old else {"model": model, "alias": alias, "kv": kv, "max-context": int(ctx), "vision": "dynamic"}
+cfg["models"] = [entry] + [m for m in cfg["models"] if m is not entry]
+with open(path + ".tmp", "w", encoding="utf-8") as f:
+    json.dump(cfg, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+os.replace(path + ".tmp", path)
+PY
+    ok "$name: загружается первой при запуске"
+}
+
+install_basalt() {
+    llm_use basalt
+    step "Basalt → $BASALT_DIR"
+    basalt_pick_repo || return 0
+    if [[ -n $(llm_running_port) ]]; then
+        warn "Basalt сейчас работает — остановите её (Ctrl+C в её окне) и запустите пункт снова"
+        return 0
+    fi
+    local p pkgs=()
+    for p in uv curl tar python3 iproute; do
+        rpm -q "$p" >/dev/null 2>&1 || pkgs+=("$p")
+    done
+    if (( ${#pkgs[@]} > 0 )); then
+        echo "  Устанавливаю: ${pkgs[*]}"
+        dnf_try install -y "${pkgs[@]}"
+    fi
+    mkdir -p "$BASALT_DIR/models"
+    basalt_install_app
+    basalt_install_cublas
+    # Ключ: Basalt открывается в локальную сеть, а без ключа её авторы этого делать не советуют
+    if [[ ! -s $BASALT_DIR/api_key ]]; then
+        (umask 077; python3 -c 'import secrets; print(secrets.token_hex(8))' > "$BASALT_DIR/api_key")
+    fi
+
+    local have
+    have="$(basalt_models | paste -sd ' ' -)"
+    if [[ -z $have || -n $BASALT_MODEL || ! -s $BASALT_DIR/basalt_config.json ]]; then
+        basalt_choose_model
+    else
+        ok "модели: $have"
+        BASALT_PICK=""
+        if ask_yes "Скачать ещё одну модель или сменить ту, что загружается первой?" 0; then basalt_choose_model; fi
+    fi
+    [[ -z $BASALT_PICK ]] || basalt_add_model
+
+    if basalt_installed; then
+        echo "  Проверка (basalt doctor):"
+        if basalt_cmd doctor --config "$BASALT_DIR/basalt_config.json" --port "$BASALT_PORT" 2>&1 | sed 's/^/    /'; then
+            ok "Basalt готова. Запуск — пункт $(num basalt_run)"
+        else
+            warn "Basalt установлена, но не запустится, пока не исправлены ошибки выше (строки error)"
+        fi
+        NOTES+=("Basalt: запуск — пункт $(num basalt_run) (порт ${BASALT_PORT}+). Модели и настройки — в $BASALT_DIR.")
+    else
+        warn "модель Basalt не установлена — запустите пункт $(num basalt) ещё раз"
+    fi
+}
+
+# Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню
+start_basalt() {
+    local port keyfile="$BASALT_DIR/api_key" tmpkey=""
+    llm_use basalt
+    if ! basalt_installed; then
+        warn "Basalt ещё не установлена — выберите пункт $(num basalt)"
+        return 0
+    fi
+    port="$(llm_running_port)"
+    if [[ -n $port ]]; then
+        step "Basalt уже работает (порт $port)"
+        if bound_lan_port "$port"; then llm_links "$port" 1; else llm_links "$port" 0; fi
+        echo "  Ключ доступа: $(basalt_key)"
+        return 0
+    fi
+    llm_check_busy basalt || return 0
+    if ! port="$(llm_free_port)"; then
+        warn "нет свободного порта в диапазоне $BASALT_PORT–$((BASALT_PORT + 20))"
+        return 0
+    fi
+    # Свой ключ из BASALT_API_KEY — через временный файл, чтобы он не был виден в списке процессов
+    if [[ -n $BASALT_API_KEY ]]; then
+        tmpkey="$(mktemp)"; echo "$BASALT_API_KEY" > "$tmpkey"; keyfile=$tmpkey
+    fi
+
+    step "Запуск Basalt (Ctrl+C — остановить и вернуться в меню)"
+    [[ $port == "$BASALT_PORT" ]] || echo "  Порт $BASALT_PORT занят — использую $port"
+    open_llm_port "$port"
+    echo
+    llm_links "$port" 1
+    echo
+    echo "  Ключ доступа: $(basalt_key)"
+    echo "  Страница спросит его при первом открытии; в приложениях он указывается как API key."
+    echo "  Модель загружается несколько минут: компьютер может подтормаживать — это нормально."
+    echo
+
+    # Свой обработчик (а не игнор), чтобы Ctrl+C остановил сервер, но не этот скрипт
+    trap ':' INT
+    basalt_cmd serve --config "$BASALT_DIR/basalt_config.json" --host 0.0.0.0 --port "$port" --api-key-file "$keyfile" || true
+    trap - INT
+    [[ -z $tmpkey ]] || rm -f "$tmpkey"
+    close_llm_port
+    echo
+    ok "Basalt остановлена"
 }
 
 # --- Обновление самого скрипта (github.com/obotkov/rtx_fedora) -------------------
@@ -2166,7 +2486,7 @@ update_self() {
     SELF_NEW="$SCRIPT_PATH"
 }
 
-# --- DeepSeek Harness (dsh): агент с веб-интерфейсом на моделях Strata / PolyStrata -----
+# --- DeepSeek Harness (dsh): агент с веб-интерфейсом на моделях Strata / Basalt / PolyStrata -----
 # github.com/deepseek-ai/deepseek-harness, пакет npm @deepseek-ai/dsh (нужен Node 24.22.3+: в Fedora — nodejs24).
 # Модели подключаются отдельным слоем настроек (dsh --patch), свои настройки DSH скрипт не трогает.
 # DSH перечитывает слой на ходу, поэтому модель, запущенная позже, появляется без перезапуска.
@@ -2212,17 +2532,17 @@ EOF
     ok "DeepSeek Harness $(dsh_version) установлен"
     local rc=0
     dsh_connect || rc=$?
-    (( rc != 1 )) || echo "  Strata и PolyStrata сейчас не запущены: модель подключится сама, когда заработает"
-    echo "  Запуск: пункт $(num dsh_run). Вместе с моделью: «$(num strata_run) $(num dsh_run)» или «$(num polystrata_run) $(num dsh_run)»"
+    (( rc != 1 )) || echo "  Сейчас ни одна модель не запущена: она подключится сама, когда заработает"
+    echo "  Запуск: пункт $(num dsh_run). Вместе с моделью: «$(num strata_run) $(num dsh_run)», «$(num basalt_run) $(num dsh_run)» или «$(num polystrata_run) $(num dsh_run)»"
     NOTES+=("DeepSeek Harness — предварительная версия: агент выполняет команды и меняет файлы. Держите его в отдельной папке ($DSH_WORKDIR).")
 }
 
-# Записывает в слой модели работающих Strata и PolyStrata. Код 1 — ни одна не запущена, 2 — запущена, но
+# Записывает в слой модели работающих Strata, Basalt и PolyStrata. Код 1 — ни одна не запущена, 2 — запущена, но
 # не ответила (нужен ключ, модель ещё грузится); в обоих случаях слой не меняется.
 # Печатает подключённые модели, если слой изменился или не задано quiet.
 dsh_connect() {   # dsh_connect [quiet]
     local app port args=()
-    for app in strata polystrata; do
+    for app in "${LLM_APPS[@]}"; do
         llm_use "$app"
         port="$(llm_running_port)"
         if [[ -n $port ]]; then args+=("$app" "$L_NAME" "$port"); fi
@@ -2255,7 +2575,9 @@ for app, title, port in zip(rest[::3], rest[1::3], rest[2::3]):
         arch = m.get("architecture") or {}
         ctx = int(m.get("context_length") or 0)
         # Модели картинок и повторные имена (alias) агенту не нужны
-        if "text" not in arch.get("output_modalities", ["text"]) or m.get("alias_of") or ctx <= 0:
+        status = m.get("status") or {}
+        if ("text" not in arch.get("output_modalities", ["text"]) or m.get("alias_of") or ctx <= 0
+                or (isinstance(status, dict) and status.get("value") == "failed")):
             continue
         # Ответ — не больше четверти контекста, иначе для разговора не останется места
         cap = max(4096, ctx // 4)
@@ -2266,8 +2588,10 @@ for app, title, port in zip(rest[::3], rest[1::3], rest[2::3]):
         models.append(entry)
         lines.append(f"  ✔ {title}: {m['id']}, контекст {ctx // 1024}K")
         if ctx < 65536:
+            how = ("поставьте max-context 65536 в её basalt_config.json" if app == "basalt"
+                   else "в её папке выполните ./setup.sh --setup --context 65536")
             lines.append("  ! контекст меньше 64K: служебный текст DSH занимает заметную его часть, а автосжатие разговора\n"
-                         f"    не включится. Увеличить: остановите {title} и в её папке выполните ./setup.sh --setup --context 65536")
+                         f"    не включится. Увеличить: остановите {title} и {how}")
         default = default or {"provider": app, "model": m["id"]}
     if models:
         rows.append({"id": f"llm-rtx-{app}", "name": "@deepseek-ai/dsh-llm-pi-ai/provider",
@@ -2277,7 +2601,7 @@ if not rows:
     sys.exit(2)
 layer = [{"insert": rows}, {"id": "agent-default-model", "config": default}]
 # JSON — это тоже YAML
-text = ("# Создан fedora-rtx5080-setup.sh: модели работающих Strata / PolyStrata для DeepSeek Harness.\n"
+text = ("# Создан fedora-rtx5080-setup.sh: модели работающих Strata / Basalt / PolyStrata для DeepSeek Harness.\n"
         "# Перезаписывается при подключении; свои настройки — в ~/.dsh/profiles/web/cordis.patch.yml\n"
         + json.dumps(layer, ensure_ascii=False, indent=2) + "\n")
 try:
@@ -2297,6 +2621,7 @@ PY
 # Ключи серверов — через окружение, в файл не пишутся. Без ключа DSH не отправляет запрос, поэтому «local».
 dsh_keys() {
     export RTX_DSH_STRATA_KEY="${STRATA_API_KEY:-local}" RTX_DSH_POLYSTRATA_KEY="${POLYSTRATA_API_KEY:-local}"
+    RTX_DSH_BASALT_KEY="$(basalt_key)"; export RTX_DSH_BASALT_KEY="${RTX_DSH_BASALT_KEY:-local}"
 }
 
 # Перед запуском: слой, рабочая папка, порт (DSH_USE_PORT). Код 1 — запускать нельзя.
@@ -2319,7 +2644,7 @@ dsh_prepare() {   # dsh_prepare [модель, которая запускает
     if (( rc == 1 )) && [[ -n ${1:-} ]]; then
         echo "  Модель подключится к DeepSeek Harness сама, когда загрузится"
     elif (( rc == 1 )); then
-        echo "  Strata и PolyStrata не запущены. Запустите модель (пункт $(num strata_run) или $(num polystrata_run), можно"
+        echo "  Модель не запущена. Запустите её (пункт $(num strata_run), $(num basalt_run) или $(num polystrata_run), можно"
         echo "  в другом окне) — она подключится сама за несколько секунд после загрузки"
     fi
 }
@@ -2355,7 +2680,7 @@ start_dsh() {
     ok "DeepSeek Harness остановлен"
 }
 
-# В фоне — когда в этом же окне работает Strata, PolyStrata или ComfyUI
+# В фоне — когда в этом же окне работает Strata, Basalt, PolyStrata или ComfyUI
 DSH_BG_PID=""
 start_dsh_bg() {   # start_dsh_bg [модель, которая запускается следом]
     local log="$HOME/.cache/dsh.log" i
@@ -2527,10 +2852,10 @@ EOF
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run cooler dsh dsh_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler dsh dsh_run self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata cooler dsh)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 31 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler dsh)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 33 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -2611,6 +2936,19 @@ step_title() {
             else
                 echo "▶ Запустить Strata — сначала установите (пункт $(num strata))"
             fi ;;
+        basalt)
+            if [[ -f $BASALT_DIR/app/.release ]]; then
+                local ver; ver="$(basalt_version)"
+                echo "Basalt — установить / обновить, добавить модель (сейчас ${ver##* })"
+            else
+                echo "Basalt — модели Qwen4, Gemma 4, Mistral 5, Qwen3.8-Flash-Next (18–82 ГБ) → $BASALT_DIR"
+            fi ;;
+        basalt_run)
+            if step_installed basalt; then
+                echo "▶ Запустить Basalt — внутренний и внешний адрес для локальной сети (порт ${BASALT_PORT}+)"
+            else
+                echo "▶ Запустить Basalt — сначала установите (пункт $(num basalt))"
+            fi ;;
         polystrata)
             if [[ -d $POLYSTRATA_DIR/.git ]]; then
                 llm_use polystrata
@@ -2632,13 +2970,13 @@ step_title() {
             fi ;;
         dsh)
             if dsh_installed; then
-                echo "DeepSeek Harness — обновить и подключить модели Strata / PolyStrata (сейчас $(dsh_version))"
+                echo "DeepSeek Harness — обновить и подключить модели Strata / Basalt / PolyStrata (сейчас $(dsh_version))"
             else
-                echo "DeepSeek Harness — агент с веб-интерфейсом на моделях Strata / PolyStrata: установить"
+                echo "DeepSeek Harness — агент с веб-интерфейсом на моделях Strata / Basalt / PolyStrata: установить"
             fi ;;
         dsh_run)
             if dsh_installed; then
-                echo "▶ Запустить DeepSeek Harness с моделью Strata / PolyStrata (порт ${DSH_PORT}+)"
+                echo "▶ Запустить DeepSeek Harness с моделью Strata / Basalt / PolyStrata (порт ${DSH_PORT}+)"
             else
                 echo "▶ Запустить DeepSeek Harness — сначала установите (пункт $(num dsh))"
             fi ;;
@@ -2668,6 +3006,7 @@ step_installed() {
         swap_add)    swap_active "$SWAP_FILE" ;;
         cutmovie)    [[ -x $CUTMOVIE_DIR/.venv/bin/uvicorn && -x $CUTMOVIE_LAUNCHER ]] ;;
         strata)      llm_installed strata ;;
+        basalt)      basalt_installed ;;
         polystrata)  llm_installed polystrata ;;
         cooler)      systemctl is-enabled ocypus-a62.service ;;
         dsh)         dsh_installed ;;
@@ -2680,7 +3019,7 @@ step_installed() {
 step_is_action() {
     case $1 in
         comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop|ollama_toggle) return 0 ;;
-        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|polystrata_run|dsh_run|self_update) return 0 ;;
+        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|basalt_run|polystrata_run|dsh_run|self_update) return 0 ;;
     esac
     return 1
 }
@@ -2726,6 +3065,7 @@ run_step() {
         cutmovie_update)  cutmovie_update ;;
         cutmovie_deps)    cutmovie_deps ;;
         strata)           install_llm strata ;;
+        basalt)           install_basalt ;;
         polystrata)       install_llm polystrata ;;
         cooler)           install_cooler ;;
         dsh)              install_dsh ;;
@@ -3001,17 +3341,20 @@ do_selection() {
             comfy_local)  comfy_mode=local ;;
             comfy_lan)    [[ $comfy_mode == local ]] || comfy_mode=lan ;;
             cutmovie_run) cut_run=1 ;;
-            strata_run)   [[ -n $llm_run ]] || llm_run=strata ;;
-            polystrata_run) llm_run=polystrata ;;
+            strata_run|basalt_run|polystrata_run) ;;   # ниже: одна модель
             dsh_run)      dsh_run=1 ;;
             *)            rest+=("$s") ;;
         esac
     done
-    if is_selected strata_run && is_selected polystrata_run; then
-        warn "Strata и PolyStrata вдвоём не поместятся в видеопамять — запускаю только PolyStrata"
+    local llm_count=0
+    for s in "${LLM_APPS[@]}"; do
+        if is_selected "${s}_run"; then llm_run=$s; llm_count=$((llm_count + 1)); fi
+    done
+    if (( llm_count > 1 )); then
+        warn "две большие модели не поместятся в видеопамять — запускаю только $(llm_title "$llm_run")"
     fi
     if [[ -n $comfy_mode && -n $llm_run ]]; then
-        warn "Strata/PolyStrata и ComfyUI занимают всю видеопамять — запускаю только $([[ $llm_run == strata ]] && echo Strata || echo PolyStrata); ComfyUI — после остановки"
+        warn "$(llm_title "$llm_run") и ComfyUI занимают всю видеопамять — запускаю только $(llm_title "$llm_run"); ComfyUI — после остановки"
         comfy_mode=""
     fi
     if is_selected comfy_local && is_selected comfy_lan; then
@@ -3034,7 +3377,9 @@ do_selection() {
     if [[ -n $comfy_mode || -n $llm_run ]]; then
         (( cut_run == 0 )) || start_cutmovie_bg
         (( dsh_run == 0 )) || start_dsh_bg "$llm_run"
-        if [[ -n $llm_run ]]; then start_llm "$llm_run"; else start_comfyui "$comfy_mode"; fi
+        if [[ $llm_run == basalt ]]; then start_basalt
+        elif [[ -n $llm_run ]]; then start_llm "$llm_run"
+        else start_comfyui "$comfy_mode"; fi
         stop_dsh_bg
         stop_cutmovie_bg
     elif (( dsh_run == 1 )); then

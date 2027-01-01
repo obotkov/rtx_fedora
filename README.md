@@ -2,7 +2,7 @@
 
 Скрипт с меню для чистой Fedora (проверялся с Fedora 44, KDE) и видеокарты NVIDIA RTX 5080:
 драйвер, power limit, ComfyUI, llama.cpp, LM Studio, Ollama, мониторинг, swap, .deb-пакеты,
-а также установка, обновление и запуск Cut Movie, Strata и PolyStrata. Пункты выбираются цифрами.
+а также установка, обновление и запуск Cut Movie, Strata, Basalt и PolyStrata. Пункты выбираются цифрами.
 
 ## Установка
 
@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (30). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (32). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -56,13 +56,15 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 22 | ▶ Запуск Cut Movie — ссылки для этого компьютера и для локальной сети |
 | 23 | Strata ([architectds/Strata](https://github.com/architectds/Strata)): Qwen3.8-Flash-Next 125B на одной видеокарте |
 | 24 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
-| 25 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
-| 26 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
-| 27 | Кулер Ocypus Iota A62: температура процессора на дисплее |
-| 28 | DeepSeek Harness ([deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)): установить / обновить и подключить модели работающих Strata / PolyStrata |
-| 29 | ▶ Запуск DeepSeek Harness с моделью Strata / PolyStrata |
-| 30 | Обновить этот скрипт с GitHub |
-| 31 | Всё по умолчанию (1 2 3 4 7 8) |
+| 25 | Basalt ([jesdga95/basalt](https://github.com/jesdga95/basalt)): Qwen4-35B-A3B, Gemma 4, Mistral 5 Nano, Qwen3.8-Flash-Next; последний релиз, повторный запуск — обновление |
+| 26 | ▶ Запуск Basalt — внутренний и внешний адрес для локальной сети, вход по ключу |
+| 27 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
+| 28 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
+| 29 | Кулер Ocypus Iota A62: температура процессора на дисплее |
+| 30 | DeepSeek Harness ([deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)): установить / обновить и подключить модели работающих Strata / Basalt / PolyStrata |
+| 31 | ▶ Запуск DeepSeek Harness с моделью Strata / Basalt / PolyStrata |
+| 32 | Обновить этот скрипт с GitHub |
+| 33 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
@@ -71,7 +73,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 ./fedora-rtx5080-setup.sh 21 22     # обновить Cut Movie и запустить
 ./fedora-rtx5080-setup.sh 13        # остановить мониторинг
 ./fedora-rtx5080-setup.sh 10        # запустить / остановить Ollama
-./fedora-rtx5080-setup.sh 26 29     # PolyStrata и DeepSeek Harness вместе
+./fedora-rtx5080-setup.sh 26 31     # Basalt и DeepSeek Harness вместе
 ```
 
 ## Порты
@@ -84,6 +86,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | Cut Movie | 8000+ |
 | Strata | 8090+ (у самой Strata по умолчанию 8080 — он занят llama-server) |
 | PolyStrata | 8120+ (тоже 8080 по умолчанию) |
+| Basalt | 8150+ (тоже 8080 по умолчанию) |
 | DeepSeek Harness | 3080+ (только этот компьютер) |
 | llama-server | 8080 |
 | ComfyUI | 8188 |
@@ -103,20 +106,37 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 ## Strata и PolyStrata: общие файлы модели
 
 Обе программы качают Qwen3.8-Flash-Next с одной ревизии и кладут её одинаково (`models/<размер>/`).
-Перед установкой и после неё (пункты 23 и 25) скрипт отдаёт уже скачанные файлы второй программе через
+Перед установкой и после неё (пункты 23 и 27) скрипт отдаёт уже скачанные файлы второй программе через
 reflink (btrfs: место не тратится, файлы остаются независимыми), а если reflink недоступен — жёсткой
 ссылкой. Свои `packs/` и `mtp/` у каждой программы остаются отдельными: их собирает движок своей версии.
 
+## Basalt
+
+Пункт 25 ставит готовый релиз [Basalt](https://github.com/jesdga95/basalt) в `~/Documents/Basalt`; пункт 26 запускает
+его с веб-страницей и API (порт 8150). Форк [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) рассчитан только
+на RTX 40, поэтому на RTX 50 скрипт берёт исходный проект, а на RTX 40 — форк.
+
+- Модели: Qwen4-35B-A3B (32 ГБ или сжатая 27 ГБ), Gemma 4 26B (18 ГБ), Mistral 5 Nano 95B (56 ГБ), Qwen3.8-Flash-Next (82 ГБ).
+  Файлы `.basalt` свои: модели Strata и PolyStrata не подходят.
+- Доступ по ключу из файла `api_key`; скрипт показывает его при запуске.
+- Настройки моделей — в `basalt_config.json`; модель, стоящая первой, загружается при запуске.
+
+```bash
+BASALT_MODEL=gemma4 ./fedora-rtx5080-setup.sh 25      # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
+BASALT_REF=v0.12.0 ./fedora-rtx5080-setup.sh 25       # конкретный релиз
+BASALT_API_KEY=секрет ./fedora-rtx5080-setup.sh 26    # свой ключ
+```
+
 ## PolyStrata: версия и параметры
 
-Пункт 25 ставит последний релиз PolyStrata с GitHub (сейчас `v0.2.20-poly.12`): для релиза есть готовый
+Пункт 27 ставит последний релиз PolyStrata с GitHub (сейчас `v0.2.20-poly.12`): для релиза есть готовый
 движок, ничего не собирается. Повторный запуск переходит на новый релиз, если он вышел. Ветка `main`
 обычно новее релиза, и движок для неё пришлось бы собирать из исходников, поэтому по умолчанию она не берётся.
 
 ```bash
-POLYSTRATA_REF=v0.2.20-poly.10 ./fedora-rtx5080-setup.sh 25   # конкретный релиз
-POLYSTRATA_REF=main ./fedora-rtx5080-setup.sh 25              # свежая ветка (сборка движка)
-POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 25   # сразу Qwen4 и BasinKV
+POLYSTRATA_REF=v0.2.20-poly.10 ./fedora-rtx5080-setup.sh 27   # конкретный релиз
+POLYSTRATA_REF=main ./fedora-rtx5080-setup.sh 27              # свежая ветка (сборка движка)
+POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 27   # сразу Qwen4 и BasinKV
 ```
 
 BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, до 256K, почти без роста видеопамяти: история
@@ -124,11 +144,11 @@ BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, д�
 
 ## DeepSeek Harness
 
-Пункт 28 ставит агента [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, пакет npm
-`@deepseek-ai/dsh`) и Node 24 из Fedora рядом с другими версиями Node. Пункт 29 открывает его веб-интерфейс.
+Пункт 30 ставит агента [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, пакет npm
+`@deepseek-ai/dsh`) и Node 24 из Fedora рядом с другими версиями Node. Пункт 31 открывает его веб-интерфейс.
 
-- Одной командой вместе с моделью: `24 29` (Strata) или `26 29` (PolyStrata). Модель работает в окне, DSH — в фоне.
-- Если модель уже запущена в другом окне, достаточно пункта 29. Если запустить её позже, она подключится сама.
+- Одной командой вместе с моделью: `24 31` (Strata), `26 31` (Basalt) или `28 31` (PolyStrata). Модель работает в окне, DSH — в фоне.
+- Если модель уже запущена в другом окне, достаточно пункта 31. Если запустить её позже, она подключится сама.
 - Имя модели, размер контекста и поддержка картинок берутся у работающего сервера. Новые сессии начинаются с этой модели.
 - Нужен контекст от 64K: служебный текст DSH большой, а автосжатие разговора на меньшем окне не включается.
 - Агент выполняет команды и меняет файлы, а сам проект — предварительная версия без аудита безопасности.
@@ -137,13 +157,13 @@ BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, д�
 Модели подключаются слоем `~/.config/rtx_fedora/dsh-models.yml`; свои настройки DSH (`~/.dsh`) скрипт не меняет.
 
 ```bash
-DSH_WORKDIR=~/projects/site ./fedora-rtx5080-setup.sh 29   # другая рабочая папка
-DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 28        # конкретная версия
+DSH_WORKDIR=~/projects/site ./fedora-rtx5080-setup.sh 31   # другая рабочая папка
+DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 30        # конкретная версия
 ```
 
 ## Кулер Ocypus Iota A62
 
-Пункт 27 ставит драйвер дисплея [DerKyberTakt/ocypus-a62-linux](https://github.com/DerKyberTakt/ocypus-a62-linux)
+Пункт 29 ставит драйвер дисплея [DerKyberTakt/ocypus-a62-linux](https://github.com/DerKyberTakt/ocypus-a62-linux)
 (один файл на Python, версия закреплена по контрольной сумме) и службу `ocypus-a62` с автозапуском.
 Датчик выбирается сам: `k10temp` у AMD, `coretemp` у Intel. Дисплей двузначный: от 99 °C показывает 99.
 Кабель кулера подключается к разъёму USB 2.0 на материнской плате.
@@ -152,8 +172,8 @@ DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 28        # конкретна�
 но формат команды другой.
 
 ```bash
-COOLER_METHOD=output ./fedora-rtx5080-setup.sh 27   # если дисплей не загорается
-COOLER_UNIT=f ./fedora-rtx5080-setup.sh 27          # градусы Фаренгейта
+COOLER_METHOD=output ./fedora-rtx5080-setup.sh 29   # если дисплей не загорается
+COOLER_UNIT=f ./fedora-rtx5080-setup.sh 29          # градусы Фаренгейта
 sudo systemctl disable --now ocypus-a62             # выключить
 ```
 
