@@ -2468,6 +2468,41 @@ install_basalt() {
 }
 
 # Запуск с доступом из локальной сети; Ctrl+C останавливает и возвращает в меню
+# Что ввести в DeepSeek Harness на другом компьютере в локальной сети. Названия полей — как в его настройках.
+# Модель и контекст — из basalt_config.json (при запуске загружается первая модель в списке).
+basalt_dsh_help() {   # basalt_dsh_help ПОРТ
+    local ips=() ip model="" ctx=""
+    while read -r ip; do [[ -z $ip ]] || ips+=("$ip"); done < <(lan_ips)
+    (( ${#ips[@]} > 0 )) || return 0
+    read -r model ctx < <(python3 - "$BASALT_DIR/basalt_config.json" 2>/dev/null <<'PY' || true
+import json, os, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["models"][0]
+print(m.get("alias") or os.path.basename(m["model"]), int(m.get("max-context") or 0))
+PY
+    ) || true
+    echo "  ── DeepSeek Harness на другом компьютере в этой сети ──"
+    echo "  Если при первом запуске просит войти — закройте это окно или нажмите «Добавить ключ API» → «Настроить позже»."
+    echo
+    echo "  1. Меню внизу слева → Настройки → Модели → Добавить провайдера моделей → Пользовательский API моделей"
+    echo "     (Settings → Models → Add model provider → Custom model API)"
+    echo
+    echo "    ID провайдера (Provider ID):            basalt"
+    echo "    Отображаемое название (Display name):   Basalt"
+    echo "    Протокол API (API protocol):            OpenAI Chat Completions"
+    echo "    Базовый URL (Base URL):                 http://${ips[0]}:$1/v1"
+    echo "    Ключ API (API key):                     $(basalt_key)"
+    echo
+    echo "  2. «Получить доступные модели» → «Обновить список» → «Создать провайдера»"
+    echo "     (Fetch available models → Update list → Create provider)"
+    if [[ -n $model && ${ctx:-0} -gt 0 ]]; then
+        echo "     Если список не получен — «Добавить модель»: ID модели $model, контекстное окно $ctx"
+    fi
+    echo "  3. В новой сессии под полем ввода: «Выберите модель» → ${model:-модель Basalt}"
+    for ip in "${ips[@]:1}"; do
+        echo "  Если адрес не открывается, попробуйте http://$ip:$1/v1"
+    done
+}
+
 start_basalt() {
     local port keyfile="$BASALT_DIR/api_key" tmpkey=""
     llm_use basalt
@@ -2480,6 +2515,7 @@ start_basalt() {
         step "Basalt уже работает (порт $port)"
         if bound_lan_port "$port"; then llm_links "$port" 1; else llm_links "$port" 0; fi
         echo "  Ключ доступа: $(basalt_key)"
+        if bound_lan_port "$port"; then echo; basalt_dsh_help "$port"; fi
         return 0
     fi
     llm_check_busy basalt || return 0
@@ -2500,12 +2536,18 @@ start_basalt() {
     echo
     echo "  Ключ доступа: $(basalt_key)"
     echo "  Страница спросит его при первом открытии; в приложениях он указывается как API key."
+    echo
+    basalt_dsh_help "$port"
+    echo "  Показать эту сводку ещё раз: пункт $(num basalt_run) в другом окне"
+    echo
     echo "  Модель загружается несколько минут: компьютер может подтормаживать — это нормально."
     echo
 
     # Свой обработчик (а не игнор), чтобы Ctrl+C остановил сервер, но не этот скрипт
     trap ':' INT
-    basalt_cmd serve --config "$BASALT_DIR/basalt_config.json" --host 0.0.0.0 --port "$port" --api-key-file "$keyfile" || true
+    # --fit-max-tokens: DeepSeek Harness просит ответ почти во весь свободный контекст и считает токены приблизительно;
+    # без этого Basalt ответила бы ошибкой 400, а так она просто укорачивает предел ответа
+    basalt_cmd serve --config "$BASALT_DIR/basalt_config.json" --host 0.0.0.0 --port "$port" --api-key-file "$keyfile" --fit-max-tokens || true
     trap - INT
     [[ -z $tmpkey ]] || rm -f "$tmpkey"
     close_llm_port
