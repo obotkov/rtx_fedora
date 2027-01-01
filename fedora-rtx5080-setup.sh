@@ -118,6 +118,7 @@ BASALT_PORT="${BASALT_PORT:-8150}"             # у Basalt по умолчани
 BASALT_API_KEY="${BASALT_API_KEY:-}"           # пусто — ключ создаётся сам (папка Basalt, файл api_key)
 BASALT_MODEL="${BASALT_MODEL:-}"               # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
 BASALT_CONTEXT="${BASALT_CONTEXT:-131072}"     # контекст для новых моделей, токенов
+HF_TOKEN="${HF_TOKEN:-}"                       # токен Hugging Face на один запуск; пусто — сохранённый или спросить (пункт Basalt)
 BASALT_CUBLAS="${BASALT_CUBLAS:-13.0.2.14}"    # cuBLAS 13.0.2 — с ней собраны релизы Basalt
 POLYSTRATA_REPO="${POLYSTRATA_REPO:-https://github.com/simplexai-labs/PolyStrata.git}"
 POLYSTRATA_PORT="${POLYSTRATA_PORT:-8120}"     # у PolyStrata по умолчанию тоже 8080
@@ -2287,6 +2288,85 @@ basalt_choose_model() {
 }
 
 # Скачать выбранную модель и записать её первой в basalt_config.json (первая загружается при запуске)
+# Токен Hugging Face: необязателен (модели Basalt открытые), с ним выше лимиты скачивания.
+# Хранится там же, куда его кладёт «hf auth login», поэтому его видят и другие программы на huggingface_hub.
+hf_token_file() { echo "${HF_TOKEN_PATH:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/token}"; }
+
+# Проверка: 0 — верный (HF_USER — имя), 1 — отклонён, 2 — проверить не удалось.
+# Токен идёт через stdin: в списке процессов и в логе его нет.
+HF_USER=""
+hf_token_check() {   # hf_token_check токен
+    local out code nl=$'\n'
+    HF_USER=""
+    out="$(printf 'Authorization: Bearer %s\n' "$1" \
+        | curl -sS --max-time 15 -H @- -w '\n%{http_code}' https://huggingface.co/api/whoami-v2 2>/dev/null || true)"
+    code="${out##*"$nl"}"
+    case $code in
+        200) HF_USER="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("name", ""))' <<<"${out%"$nl"*}" 2>/dev/null || true)" ;;
+        401|403) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# Найти токен или спросить. HF_MODE: пусто — как обычно; anon — скачивать без токена (сохранённый неверный).
+HF_MODE=""
+hf_token_setup() {
+    local file tok rc
+    HF_MODE=""
+    file="$(hf_token_file)"
+    if [[ -n $HF_TOKEN ]]; then
+        rc=0; hf_token_check "$HF_TOKEN" || rc=$?
+        if (( rc != 1 )); then
+            ok "Токен Hugging Face: из HF_TOKEN${HF_USER:+ ($HF_USER)}, только на этот запуск"
+            return 0
+        fi
+        warn "Hugging Face не принял токен из HF_TOKEN"
+        HF_MODE=anon
+    elif [[ -s $file ]]; then
+        rc=0; hf_token_check "$(head -n1 "$file" | tr -d '[:space:]')" || rc=$?
+        if (( rc != 1 )); then
+            ok "Токен Hugging Face: сохранён${HF_USER:+ ($HF_USER)}. Удалить: rm $file"
+            return 0
+        fi
+        warn "Hugging Face не принял сохранённый токен: он отозван или истёк"
+        HF_MODE=anon
+    fi
+    [[ -t 0 ]] || return 0
+    echo "  Токен Hugging Face (необязательно): с ним выше лимиты скачивания."
+    echo "  Создать: https://huggingface.co/settings/tokens → тип Read"
+    while true; do
+        tok=""
+        read -r -s -p "  Вставьте токен (на экране не виден) или нажмите Enter, чтобы пропустить: " tok || true
+        echo
+        tok="${tok//[[:space:]]/}"
+        [[ -n $tok ]] || return 0
+        rc=0; hf_token_check "$tok" || rc=$?
+        if (( rc == 1 )); then
+            warn "Hugging Face не принял этот токен — скопируйте его целиком (начинается с hf_)"
+            continue
+        fi
+        mkdir -p "$(dirname "$file")"
+        rm -f "$file.rtx-tmp"
+        (umask 077; printf '%s' "$tok" > "$file.rtx-tmp")
+        mv -f "$file.rtx-tmp" "$file"
+        HF_TOKEN=""; HF_MODE=""
+        if (( rc == 0 )); then ok "токен сохранён${HF_USER:+ ($HF_USER)}: $file"
+        else warn "токен сохранён, но проверить его не удалось: huggingface.co не ответил"; fi
+        return 0
+    done
+}
+
+# hf download с нужным токеном; неверный мешал бы качать даже открытые модели
+hf_download() {
+    if [[ $HF_MODE == anon ]]; then
+        env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv tool run --from huggingface-hub hf download "$@"
+    elif [[ -n $HF_TOKEN ]]; then
+        HF_TOKEN="$HF_TOKEN" uv tool run --from huggingface-hub hf download "$@"
+    else
+        env -u HF_TOKEN uv tool run --from huggingface-hub hf download "$@"
+    fi
+}
+
 basalt_add_model() {
     local key name repo file gb kv free_gb
     IFS='|' read -r key name repo file gb kv _ <<< "$BASALT_PICK"
@@ -2297,7 +2377,7 @@ basalt_add_model() {
             ask_yes "Всё равно скачать?" 0 || return 0
         fi
         echo "  Скачиваю $name ($gb ГБ) с huggingface.co/$repo…"
-        if ! uv tool run --from huggingface-hub hf download "$repo" "$file" --local-dir "$BASALT_DIR/models" \
+        if ! hf_download "$repo" "$file" --local-dir "$BASALT_DIR/models" \
             || [[ ! -f $BASALT_DIR/models/$file ]]; then
             warn "модель не скачалась — запустите пункт $(num basalt) ещё раз (загрузка продолжится)"
             return 0
@@ -2350,6 +2430,8 @@ install_basalt() {
     if [[ ! -s $BASALT_DIR/api_key ]]; then
         (umask 077; python3 -c 'import secrets; print(secrets.token_hex(8))' > "$BASALT_DIR/api_key")
     fi
+
+    hf_token_setup
 
     local have
     have="$(basalt_models | paste -sd ' ' -)"

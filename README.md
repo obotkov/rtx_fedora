@@ -120,11 +120,15 @@ reflink (btrfs: место не тратится, файлы остаются н
 - Модели: Qwen4-35B-A3B (32 ГБ или сжатая 27 ГБ), Gemma 4 26B (18 ГБ), Mistral 5 Nano 95B (56 ГБ), Qwen3.8-Flash-Next (82 ГБ).
   Файлы `.basalt` свои: модели Strata и PolyStrata не подходят.
 - Доступ по ключу из файла `api_key`; скрипт показывает его при запуске.
+- Токен Hugging Face необязателен: модели открытые, но с токеном выше лимиты скачивания. Пункт 25 спросит его, проверит
+  и сохранит в `~/.cache/huggingface/token` — стандартное место, его видят и другие программы для Hugging Face.
+  Создать токен (тип Read): <https://huggingface.co/settings/tokens>. Удалить или заменить: сотрите этот файл и запустите пункт снова.
 - Настройки моделей — в `basalt_config.json`; модель, стоящая первой, загружается при запуске.
 
 ```bash
 BASALT_MODEL=gemma4 ./fedora-rtx5080-setup.sh 25      # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
 BASALT_REF=v0.12.0 ./fedora-rtx5080-setup.sh 25       # конкретный релиз
+HF_TOKEN=hf_... ./fedora-rtx5080-setup.sh 25          # токен только на один запуск, без сохранения
 BASALT_API_KEY=секрет ./fedora-rtx5080-setup.sh 26    # свой ключ
 ```
 
