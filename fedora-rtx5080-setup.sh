@@ -3021,6 +3021,12 @@ EOF
 # списка обновлений на сервере DeepSeek, которым пользуется само приложение. Node и пункт dsh ему не нужны: всё внутри.
 # Модели — в его профиле (dsh_connect), ключи — в ~/.dsh/.env: из меню приложение запускается без переменных скрипта.
 DSHD_FEED="https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml"
+# Сервер DeepSeek иногда отвечает ошибкой 522. Если список версий недоступен, берётся эта проверенная версия.
+DSHD_PIN_VERSION=0.4.0-rc.2
+DSHD_PIN_URL="https://download.deepseek.com/dsh-desk/bin/linux-x64/stable/deepseek-harness-0.4.0-rc.2-linux-x86_64.AppImage"
+DSHD_PIN_SUM="F5flwYC15FCMQ5JKpwC0rIMDas52Au9C+iBeHpuIO+fmNIvM4T8dxxYmsdwJcmSxhuhbRaXczb/ZQcXKES6JZw=="
+DSHD_LATEST="https://download.deepseek.com/desktop/dsh-latest-linux-x64.AppImage"   # тот же файл по постоянному адресу
+DSHD_RETRY_WAIT=10
 DSHD_APP="$HOME/Applications/DeepSeek-Harness.AppImage"
 DSHD_HOME="$HOME/.dsh"
 DSHD_PROFILE="$DSHD_HOME/profiles/desktop/cordis.patch.yml"
@@ -3034,6 +3040,26 @@ dshd_sha512() {
     python3 -c 'import base64, hashlib, sys
 with open(sys.argv[1], "rb") as f:
     print(base64.b64encode(hashlib.file_digest(f, "sha512").digest()).decode())' "$1"
+}
+
+# Скачать файл с нужной контрольной суммой: dshd_fetch файл сумма адрес. Пять попыток, скачанная часть не теряется.
+dshd_fetch() {
+    local part=$1 sum=$2 url=$3 i from
+    for i in 1 2 3 4 5; do
+        # Чётные попытки — по второму адресу: там тот же файл, а от другого спасёт контрольная сумма
+        from=$url; (( i % 2 )) || from=$DSHD_LATEST
+        if [[ -s $part && $(dshd_sha512 "$part") == "$sum" ]]; then return 0; fi
+        if curl -fL -C - --connect-timeout 20 --speed-limit 1000 --speed-time 60 --progress-bar -o "$part" "$from"; then
+            if [[ $(dshd_sha512 "$part") == "$sum" ]]; then return 0; fi
+            warn "контрольная сумма не совпала — скачиваю заново"
+            rm -f "$part"
+        fi
+        if (( i < 5 )); then
+            echo "  Сервер DeepSeek не отдал файл, попытка $((i + 1)) из 5 через $DSHD_RETRY_WAIT с…"
+            sleep "$DSHD_RETRY_WAIT"
+        fi
+    done
+    return 1
 }
 
 # Ключи серверов для приложения. Заданный раньше ключ заглушкой «local» не затираем.
@@ -3107,25 +3133,43 @@ install_dsh_desktop() {
     # ruamel-yaml правит настройки приложения, не теряя чужих строк
     sudo dnf install -y fuse fuse-libs bubblewrap python3-ruamel-yaml desktop-file-utils
 
-    local feed version url sum
-    feed="$(curl -fsSL --retry 3 "$DSHD_FEED")" || die "не удалось получить список версий: $DSHD_FEED"
+    local feed="" version url sum part i
+    for i in 1 2 3; do
+        if feed="$(trap - ERR; curl -fsSL --connect-timeout 15 --max-time 40 "$DSHD_FEED")"; then break; fi
+        feed=""
+        if (( i < 3 )); then
+            echo "  Сервер DeepSeek не ответил, повторяю через $DSHD_RETRY_WAIT с…"
+            sleep "$DSHD_RETRY_WAIT"
+        fi
+    done
     version="$(sed -n 's/^version: *//p' <<<"$feed" | head -n1)"
     url="$(grep -oE 'https://download\.deepseek\.com/[^[:space:]]+\.AppImage' <<<"$feed" | head -n1 || true)"
     sum="$(grep -oE '[A-Za-z0-9+/]{86}==' <<<"$feed" | head -n1 || true)"
-    [[ -n $url && -n $sum ]] || die "не разобрал список версий DeepSeek Harness: $DSHD_FEED"
+    if [[ -z $version || -z $url || -z $sum ]]; then
+        if dshd_installed; then
+            warn "сервер DeepSeek не отдал список версий — оставляю установленную, обновить можно позже"
+            version=""
+        else
+            warn "сервер DeepSeek не отдал список версий — ставлю проверенную $DSHD_PIN_VERSION"
+            version=$DSHD_PIN_VERSION; url=$DSHD_PIN_URL; sum=$DSHD_PIN_SUM
+        fi
+    fi
 
-    if dshd_installed && [[ $(dshd_sha512 "$DSHD_APP") == "$sum" ]]; then
+    if [[ -z $version ]]; then
+        :   # обновить не удалось, остальное ниже всё равно нужно
+    elif dshd_installed && [[ $(dshd_sha512 "$DSHD_APP") == "$sum" ]]; then
         ok "Уже последняя версия: $version"
     else
         mkdir -p "$(dirname "$DSHD_APP")"
         echo "  Версия $version (около 400 МБ): $url"
-        curl -fL --retry 3 --progress-bar -o "$DSHD_APP.part" "$url"
-        if [[ $(dshd_sha512 "$DSHD_APP.part") != "$sum" ]]; then
-            rm -f "$DSHD_APP.part"
-            die "контрольная сумма DeepSeek Harness не совпала — файл удалён, запустите пункт ещё раз"
+        # В имени — сумма: недокачанный файл другой версии не продолжится
+        part="$DSHD_APP.$(tr -dc 'A-Za-z0-9' <<<"$sum" | cut -c1-10).part"
+        if ! dshd_fetch "$part" "$sum" "$url"; then
+            die "сервер DeepSeek сейчас недоступен. Запустите пункт $(num dsh_desktop) позже — загрузка продолжится. Веб-версия качается с другого сервера: пункты $(num dsh) и $(num dsh_run)"
         fi
-        chmod +x "$DSHD_APP.part"
-        mv -f "$DSHD_APP.part" "$DSHD_APP"
+        chmod +x "$part"
+        mv -f "$part" "$DSHD_APP"
+        rm -f "$DSHD_APP.part" "$DSHD_APP".*.part
         ok "DeepSeek Harness $version установлен"
         if dshd_running; then
             warn "приложение сейчас открыто в старой версии — закройте его полностью (значок в трее → выход) и откройте снова"
