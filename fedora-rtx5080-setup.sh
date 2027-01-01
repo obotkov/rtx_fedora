@@ -31,18 +31,19 @@
 #  25. Basalt (github.com/jesdga95/basalt; для RTX 40 — форк KurrynDev13/Basalt-Ada): Qwen4, Gemma 4,
 #      Mistral 5 Nano, Qwen3.8-Flash-Next → ~/Documents/Basalt; последний релиз, повторный запуск обновляет
 #  26. ▶ Запуск Basalt: внутренний и внешний адрес (локальная сеть), вход по ключу; порт 8150, а если занят — следующий
-#  27. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
+#  27. Basalt: скачать ещё одну модель — из списка или любую .basalt с Hugging Face по ссылке
+#  28. PolyStrata (github.com/simplexai-labs/PolyStrata): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash,
 #      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
-#  28. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
-#  29. Кулер Ocypus Iota A62: температура процессора на дисплее, °C (служба с автозапуском) — обычный режим
-#  30. Кулер Ocypus Iota A62: температура видеокарты на дисплее, °C; вернуть процессор — пункт 29
-#  31. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
+#  29. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
+#  30. Кулер Ocypus Iota A62: температура процессора на дисплее, °C (служба с автозапуском) — обычный режим
+#  31. Кулер Ocypus Iota A62: температура видеокарты на дисплее, °C; вернуть процессор — пункт 30
+#  32. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
 #      и подключить модели работающих Strata / Basalt / PolyStrata
-#  32. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
-#  33. DeepSeek Harness — приложение для рабочего стола (официальный AppImage + ярлык в меню): установить / обновить
+#  33. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
+#  34. DeepSeek Harness — приложение для рабочего стола (официальный AppImage + ярлык в меню): установить / обновить
 #      и подключить модели Strata / Basalt / PolyStrata; дальше они подключаются при запуске из этого меню
-#  34. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  35. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -53,18 +54,18 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 35           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 36           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 34           — обновить сам скрипт
-#      ./fedora-rtx5080-setup.sh 26 32        — Basalt и DeepSeek Harness вместе
+#      ./fedora-rtx5080-setup.sh 35           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 26 33        — Basalt и DeepSeek Harness вместе
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 35 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 36 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -117,7 +118,7 @@ BASALT_REPO="${BASALT_REPO:-}"
 BASALT_REF="${BASALT_REF:-latest}"             # latest — последний релиз или тег, например v0.12.0
 BASALT_PORT="${BASALT_PORT:-8150}"             # у Basalt по умолчанию тоже 8080
 BASALT_API_KEY="${BASALT_API_KEY:-}"           # пусто — ключ создаётся сам (папка Basalt, файл api_key)
-BASALT_MODEL="${BASALT_MODEL:-}"               # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
+BASALT_MODEL="${BASALT_MODEL:-}"               # сразу эта модель: qwen4, qwen4-stq, gemma4, muse, inkling, mistral5, flash-next или автор/репозиторий на Hugging Face
 BASALT_CONTEXT="${BASALT_CONTEXT:-131072}"     # контекст для новых моделей, токенов
 HF_TOKEN="${HF_TOKEN:-}"                       # токен Hugging Face на один запуск; пусто — сохранённый или спросить (пункт Basalt)
 BASALT_CUBLAS="${BASALT_CUBLAS:-13.0.2.14}"    # cuBLAS 13.0.2 — с ней собраны релизы Basalt
@@ -2142,20 +2143,29 @@ start_llm() {
 BASALT_MODELS=(
     "qwen4|Qwen4-35B-A3B|jesdga/Qwen4-35B-A3B-Basalt|Qwen4-35B-A3B-NVFP4.basalt|32|int8|основная сборка авторов; часть модели — в RAM"
     "qwen4-stq|Qwen4-35B-A3B (сжатая)|florian862-art/Qwen4-35B-A3B-STQ-Basalt|Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt|27|int8|сборка сообщества под 16 ГБ видеопамяти; точность ниже"
-    "gemma4|Gemma 4 26B A4B|jesdga/Gemma-4-Basalt|Gemma-4-26B-A4B-it-NVFP4-F8.basalt|18|fp8|самая маленькая загрузка"
+    "gemma4|Gemma 4 26B A4B|jesdga/Gemma-4-Basalt|Gemma-4-26B-A4B-it-NVFP4-F8.basalt|18|fp8|часть модели — в RAM"
+    "muse|Muse Glimmer 1.5 30B (сжатая)|florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt|Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt|13|int8|сборка сообщества; помещается в 16 ГБ видеопамяти целиком"
+    "inkling|Inkling 2 Mini|jesdga/Inkling-2-Mini-Basalt|Inkling-2-Mini-NVFP4-MX8.basalt|19|fp8|почти вся в видеопамяти, остаток — в RAM"
     "mistral5|Mistral 5 Nano 95B|jesdga/Mistral-5-Nano-Basalt|Mistral-5-Nano-Preview-MXFP4.basalt|56|fp8|нужно около 60 ГБ RAM"
     "flash-next|Qwen3.8-Flash-Next 125B|jesdga/Qwen3.8-Flash-Next-Basalt|Qwen3.8-FN-UD-IQ3_XXS.basalt|82|int8|та же модель, что в Strata, но файл свой; займёт почти всю RAM"
 )
 
 basalt_version() { cat "$BASALT_DIR/app/.release" 2>/dev/null || echo "?"; }
-# Скачанные модели из списка — их ключи
+# Модели из basalt_config.json, чьи файлы на месте, — их имена (первая загружается при запуске)
 basalt_models() {
-    local m key file
-    for m in "${BASALT_MODELS[@]}"; do
-        IFS='|' read -r key _ _ file _ <<< "$m"
-        if [[ -f $BASALT_DIR/models/$file ]]; then echo "$key"; fi
-    done
-    return 0
+    python3 - "$BASALT_DIR" 2>/dev/null <<'PY' || true
+import glob, json, os, sys
+root = sys.argv[1]
+conf = os.path.join(root, "basalt_config.json")
+if os.path.isfile(conf):
+    try:
+        models = json.load(open(conf, encoding="utf-8"))["models"]
+    except (ValueError, KeyError, TypeError):   # файл правили руками, например с комментариями
+        models = [{"model": f} for f in sorted(glob.glob(os.path.join(root, "models", "**", "*.basalt"), recursive=True))]
+    for m in models:
+        if os.path.isfile(os.path.join(root, m.get("model", "-"))):
+            print(m.get("alias") or os.path.basename(m["model"]))
+PY
 }
 basalt_installed() {
     [[ -x $BASALT_DIR/app/bin/basalt && -x $BASALT_DIR/app/.venv/bin/python && -s $BASALT_DIR/basalt_config.json ]]
@@ -2258,9 +2268,94 @@ basalt_cmd() {
 
 # Выбор модели → строка из BASALT_MODELS в BASALT_PICK (пусто — пропустить)
 BASALT_PICK=""
+BASALT_PICK_DIR=""   # подпапка в models/ для моделей не из списка: имена файлов у разных авторов совпадают
+
+# --kv под семейство модели (чужое значение Basalt не примет); пусто — по умолчанию у движка
+basalt_guess_kv() {
+    case ${1,,} in
+        *qwen*|*muse*) echo int8 ;;
+        *gemma*|*mistral*|*nemochonk*|*inkling*|*deepseek*) echo fp8 ;;
+    esac
+}
+
+# Модель по ссылке на Hugging Face → BASALT_PICK: basalt_custom_model [автор/репозиторий или ссылка]
+basalt_custom_model() {
+    local link=${1:-} repo want="" list rc n i ans file gb m name rows=()
+    if [[ -z $link ]]; then
+        echo "  Готовые модели: https://huggingface.co/models?search=basalt"
+        echo "  Сборки сообщества никто не проверяет — берите у авторов, которым доверяете."
+        read -r -p "  Ссылка или автор/репозиторий (Enter — отмена): " link || true
+    fi
+    link="${link//[[:space:]]/}"; link="${link%%[?#]*}"
+    link="${link#http://}"; link="${link#https://}"; link="${link#www.}"; link="${link#huggingface.co/}"; link="${link#hf.co/}"
+    [[ -n $link ]] || return 0
+    if [[ ! $link =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)(/(blob|resolve|tree)/[^/]+(/(.*))?)?/?$ ]]; then
+        warn "не похоже на модель Hugging Face: нужно вида jesdga/Gemma-4-Basalt или ссылка на её страницу"
+        return 0
+    fi
+    repo="${BASH_REMATCH[1]}"; want="${BASH_REMATCH[5]:-}"
+    rc=0
+    list="$(trap - ERR; HF_TOKEN="$HF_TOKEN" python3 - "$repo" "$HF_MODE" "$(hf_token_file)" <<'PY'
+import json, os, re, sys, urllib.error, urllib.request
+repo, mode, path = sys.argv[1:]
+token = os.environ.get("HF_TOKEN", "")
+if mode == "anon":
+    token = ""
+elif not token and os.path.isfile(path):
+    token = open(path).read().strip()
+req = urllib.request.Request(f"https://huggingface.co/api/models/{repo}?blobs=true")
+if token:
+    req.add_header("Authorization", "Bearer " + token)
+try:
+    files = json.load(urllib.request.urlopen(req, timeout=30)).get("siblings", [])
+except urllib.error.HTTPError as e:
+    sys.exit(3 if e.code in (401, 403, 404) else 4)
+except (OSError, ValueError):
+    sys.exit(4)
+for f in files:
+    name = f["rfilename"]
+    if name.endswith(".basalt") and re.fullmatch(r"[\w .+()/-]+", name) and ".." not in name:
+        print(f"{name}|{-(-(f.get('size') or 0) // 2**30)}")
+PY
+    )" || rc=$?
+    case $rc in
+        0) ;;
+        3) warn "модель $repo не найдена или закрыта (закрытой нужен токен и согласие с условиями на её странице)"; return 0 ;;
+        *) warn "huggingface.co не ответил — попробуйте позже"; return 0 ;;
+    esac
+    while IFS= read -r m; do
+        if [[ -n $m && ( -z $want || ${m%%|*} == "$want" || ${m%%|*} == "${want%/}"/* ) ]]; then rows+=("$m"); fi
+    done <<< "$list"
+    n=${#rows[@]}
+    if (( n == 0 )); then
+        warn "в $repo нет файлов .basalt — Basalt открывает только их (GGUF и safetensors не подойдут)"
+        return 0
+    fi
+    i=1
+    if (( n > 1 )) && [[ -t 0 ]]; then
+        echo "  Файлы в $repo:"
+        for i in "${!rows[@]}"; do echo "    $((i + 1))) ${rows[i]%%|*} — ${rows[i]##*|} ГБ"; done
+        echo "    0) отмена"
+        while true; do
+            read -r -p "  Какой файл? " ans || ans=0
+            if [[ $ans == 0 ]]; then return 0; fi
+            if [[ $ans =~ ^[1-9][0-9]?$ ]] && (( ans <= n )); then i=$ans; break; fi
+            echo "  Введите число от 0 до $n"
+        done
+    fi
+    file="${rows[i-1]%%|*}"; gb="${rows[i-1]##*|}"
+    for m in "${BASALT_MODELS[@]}"; do   # та же модель есть в списке — берём её настройки оттуда
+        if [[ $m == *"|$repo|$file|"* ]]; then BASALT_PICK=$m; return 0; fi
+    done
+    name="$(basename "$file" .basalt)"
+    BASALT_PICK="${name,,}|$name|$repo|$file|$gb|$(basalt_guess_kv "$repo $name")|"
+    BASALT_PICK_DIR="${repo/\//--}/"
+}
+
 basalt_choose_model() {
-    local i m key name file gb note ans mark
-    BASALT_PICK=""
+    local i m key name file gb note ans mark def=1
+    BASALT_PICK=""; BASALT_PICK_DIR=""
+    if [[ $BASALT_MODEL == */* ]]; then basalt_custom_model "$BASALT_MODEL"; return 0; fi
     if [[ -n $BASALT_MODEL ]]; then
         for m in "${BASALT_MODELS[@]}"; do
             if [[ ${m%%|*} == "$BASALT_MODEL" ]]; then BASALT_PICK=$m; return 0; fi
@@ -2275,19 +2370,21 @@ basalt_choose_model() {
         mark=""; [[ ! -f $BASALT_DIR/models/$file ]] || mark=" [скачана]"
         echo "    $((i + 1))) $name — $gb ГБ, $note$mark"
     done
+    echo "    $((${#BASALT_MODELS[@]} + 1))) другая — по ссылке на Hugging Face"
     echo "    0) не скачивать сейчас"
+    [[ -z $(basalt_models) ]] || def=0
     while true; do
-        read -r -p "  Какую модель? [1]: " ans || ans=0
-        ans=${ans:-1}
+        read -r -p "  Какую модель? [$def]: " ans || ans=0
+        ans=${ans:-$def}
         if [[ $ans == 0 ]]; then return 0; fi
+        if [[ $ans == $((${#BASALT_MODELS[@]} + 1)) ]]; then basalt_custom_model; return 0; fi
         if [[ $ans =~ ^[1-9]$ ]] && (( ans <= ${#BASALT_MODELS[@]} )); then
             BASALT_PICK=${BASALT_MODELS[ans-1]}; return 0
         fi
-        echo "  Введите число от 0 до ${#BASALT_MODELS[@]}"
+        echo "  Введите число от 0 до $((${#BASALT_MODELS[@]} + 1))"
     done
 }
 
-# Скачать выбранную модель и записать её первой в basalt_config.json (первая загружается при запуске)
 # Токен Hugging Face: необязателен (модели Basalt открытые), с ним выше лимиты скачивания.
 # Хранится там же, куда его кладёт «hf auth login», поэтому его видят и другие программы на huggingface_hub.
 hf_token_file() { echo "${HF_TOKEN_PATH:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/token}"; }
@@ -2376,45 +2473,110 @@ hf_download() {
     fi
 }
 
+# Скачать выбранную модель (BASALT_PICK) и записать в basalt_config.json. Первая в файле загружается при запуске,
+# остальные — по запросу: Basalt сама меняет модель, когда в приложении выбрана другая. 1 — модель не добавлена.
 basalt_add_model() {
-    local key name repo file gb kv free_gb
+    local key name repo file gb kv path dir free_gb ram_gb first=1 vision=dynamic have
     IFS='|' read -r key name repo file gb kv _ <<< "$BASALT_PICK"
-    if [[ ! -f $BASALT_DIR/models/$file ]]; then
-        free_gb="$(df -Pk "$BASALT_DIR" | awk 'NR==2 {print int($4 / 1048576)}')"
+    dir="$BASALT_DIR/models/$BASALT_PICK_DIR"; dir="${dir%/}"
+    path="models/$BASALT_PICK_DIR$file"
+    if [[ ! -f $BASALT_DIR/$path ]]; then
+        mkdir -p "$dir"
+        free_gb="$(df -Pk "$dir" | awk 'NR==2 {print int($4 / 1048576)}')"
         if [[ -n $free_gb ]] && (( free_gb < gb + 5 )); then
             warn "на диске свободно ${free_gb} ГБ, а $name занимает $gb ГБ"
-            ask_yes "Всё равно скачать?" 0 || return 0
+            ask_yes "Всё равно скачать?" 0 || return 1
+        fi
+        ram_gb="$(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || true)"
+        if [[ -n $ram_gb ]] && (( gb > ram_gb )); then
+            warn "$name занимает $gb ГБ, а оперативной памяти $ram_gb ГБ: модель может не запуститься или работать очень медленно"
+            ask_yes "Всё равно скачать?" 0 || return 1
         fi
         echo "  Скачиваю $name ($gb ГБ) с huggingface.co/$repo…"
-        if ! hf_download "$repo" "$file" --local-dir "$BASALT_DIR/models" \
-            || [[ ! -f $BASALT_DIR/models/$file ]]; then
-            warn "модель не скачалась — запустите пункт $(num basalt) ещё раз (загрузка продолжится)"
-            return 0
+        if ! hf_download "$repo" "$file" --local-dir "$dir" || [[ ! -f $BASALT_DIR/$path ]]; then
+            warn "модель не скачалась — запустите пункт ещё раз и выберите её же (загрузка продолжится)"
+            return 1
         fi
         ok "$name скачана"
     fi
-    python3 - "$BASALT_DIR/basalt_config.json" "$key" "models/$file" "$kv" "$BASALT_CONTEXT" <<'PY' || return 0
+    have="$(basalt_models)"
+    if [[ -n $have && -z $BASALT_MODEL ]]; then
+        first=0
+        if ask_yes "Загружать $name первой при запуске Basalt? (сейчас первая: $(head -n1 <<< "$have"))" 0; then first=1; fi
+    fi
+    case ${file,,} in *ernie*|*gemma-4-12b*|*glm*) vision="" ;; esac   # эти читают только текст
+    python3 - "$BASALT_DIR/basalt_config.json" "$key" "$path" "$kv" "$BASALT_CONTEXT" "$vision" "$first" <<'PY' || return 1
 import json, os, sys
-path, alias, model, kv, ctx = sys.argv[1:]
+path, alias, model, kv, ctx, vision, first = sys.argv[1:]
 cfg = {"version": 2, "models": []}
+new = {"model": model, "alias": alias, "max-context": int(ctx)}
+if kv:
+    new["kv"] = kv
+if vision:
+    new["vision"] = vision
 if os.path.exists(path) and os.path.getsize(path):
     try:
         cfg = json.load(open(path, encoding="utf-8"))
         cfg["models"]
     except (ValueError, KeyError, TypeError):
         # файл правили руками (например, есть комментарии //) — не затираем
-        print(f"  ! {path} изменён вручную — добавьте модель сами: " +
-              json.dumps({"model": model, "alias": alias, "kv": kv, "max-context": int(ctx), "vision": "dynamic"}))
+        print(f"  ! {path} изменён вручную — добавьте модель сами: " + json.dumps(new))
         sys.exit(1)
-old = [m for m in cfg["models"] if m.get("model") == model]
-entry = old[0] if old else {"model": model, "alias": alias, "kv": kv, "max-context": int(ctx), "vision": "dynamic"}
-cfg["models"] = [entry] + [m for m in cfg["models"] if m is not entry]
+models = cfg["models"]
+entry = next((m for m in models if m.get("model") == model), None)
+if entry is None:
+    names, n = {m.get("alias") for m in models}, 2
+    while new["alias"] in names:   # одинаковые имена Basalt не принимает
+        new["alias"], n = f"{alias}-{n}", n + 1
+    entry = new
+    models.append(entry)
+if first == "1":
+    models.remove(entry)
+    models.insert(0, entry)
 with open(path + ".tmp", "w", encoding="utf-8") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
     f.write("\n")
 os.replace(path + ".tmp", path)
+print(f"  Имя модели в приложениях: {entry.get('alias') or os.path.basename(model)}")
 PY
-    ok "$name: загружается первой при запуске"
+    if (( first == 1 )); then ok "$name: загружается первой при запуске"
+    else ok "$name добавлена: загрузится, когда её выберут в приложении"; fi
+}
+
+basalt_doctor() {
+    echo "  Проверка (basalt doctor):"
+    basalt_cmd doctor --config "$BASALT_DIR/basalt_config.json" --port "$BASALT_PORT" 2>&1 | sed 's/^/    /'
+}
+
+# Пункт меню: ещё одна модель. Basalt при этом может работать — новую модель она увидит после перезапуска.
+basalt_more_models() {
+    local conf="$BASALT_DIR/basalt_config.json" backup=""
+    llm_use basalt
+    step "Basalt: ещё одна модель → $BASALT_DIR/models"
+    if [[ ! -x $BASALT_DIR/app/bin/basalt ]] || ! command -v uv >/dev/null 2>&1; then
+        warn "Basalt ещё не установлена — выберите пункт $(num basalt)"
+        return 0
+    fi
+    hf_token_setup
+    basalt_choose_model
+    [[ -n $BASALT_PICK ]] || return 0
+    [[ ! -s $conf ]] || backup="$(cat "$conf")"
+    basalt_add_model || return 0
+    if ! basalt_doctor; then
+        warn "Basalt нашла ошибки (строки error выше)"
+        if [[ -n $backup ]] && ask_yes "Убрать эту модель из настроек? Скачанный файл останется." 1; then
+            printf '%s\n' "$backup" > "$conf"
+            ok "настройки возвращены"
+        fi
+        return 0
+    fi
+    if [[ -n $(llm_running_port) ]]; then
+        echo "  Basalt сейчас работает: чтобы она увидела модель, остановите её (Ctrl+C в её окне) и запустите снова — пункт $(num basalt_run)"
+    else
+        echo "  Запуск: пункт $(num basalt_run)"
+    fi
+    echo "  DeepSeek Harness на этом компьютере увидит модель сам; на другом: Настройки → Модели → Basalt → Изменить →"
+    echo "  «Получить доступные модели». При выборе другой модели Basalt переключается на неё несколько минут."
 }
 
 install_basalt() {
@@ -2441,22 +2603,19 @@ install_basalt() {
         (umask 077; python3 -c 'import secrets; print(secrets.token_hex(8))' > "$BASALT_DIR/api_key")
     fi
 
-    hf_token_setup
-
     local have
     have="$(basalt_models | paste -sd ' ' -)"
-    if [[ -z $have || -n $BASALT_MODEL || ! -s $BASALT_DIR/basalt_config.json ]]; then
+    BASALT_PICK=""
+    if [[ -z $have || -n $BASALT_MODEL ]]; then
+        hf_token_setup
         basalt_choose_model
     else
-        ok "модели: $have"
-        BASALT_PICK=""
-        if ask_yes "Скачать ещё одну модель или сменить ту, что загружается первой?" 0; then basalt_choose_model; fi
+        ok "модели: $have. Скачать ещё или сменить первую — пункт $(num basalt_model)"
     fi
-    [[ -z $BASALT_PICK ]] || basalt_add_model
+    [[ -z $BASALT_PICK ]] || basalt_add_model || true
 
     if basalt_installed; then
-        echo "  Проверка (basalt doctor):"
-        if basalt_cmd doctor --config "$BASALT_DIR/basalt_config.json" --port "$BASALT_PORT" 2>&1 | sed 's/^/    /'; then
+        if basalt_doctor; then
             ok "Basalt готова. Запуск — пункт $(num basalt_run)"
         else
             warn "Basalt установлена, но не запустится, пока не исправлены ошибки выше (строки error)"
@@ -3364,10 +3523,10 @@ install_dsh_desktop() {
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler cooler_gpu dsh dsh_run dsh_desktop self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run basalt_model polystrata polystrata_run cooler cooler_gpu dsh dsh_run dsh_desktop self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler cooler_gpu dsh dsh_desktop)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 35 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt basalt_model polystrata cooler cooler_gpu dsh dsh_desktop)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 36 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -3451,15 +3610,21 @@ step_title() {
         basalt)
             if [[ -f $BASALT_DIR/app/.release ]]; then
                 local ver; ver="$(basalt_version)"
-                echo "Basalt — установить / обновить, добавить модель (сейчас ${ver##* })"
+                echo "Basalt — установить / обновить (сейчас ${ver##* })"
             else
-                echo "Basalt — модели Qwen4, Gemma 4, Mistral 5, Qwen3.8-Flash-Next (18–82 ГБ) → $BASALT_DIR"
+                echo "Basalt — модели Qwen4, Gemma 4, Mistral 5, Muse, Inkling, Qwen3.8-Flash-Next (13–82 ГБ) → $BASALT_DIR"
             fi ;;
         basalt_run)
             if step_installed basalt; then
                 echo "▶ Запустить Basalt — внутренний и внешний адрес для локальной сети (порт ${BASALT_PORT}+)"
             else
                 echo "▶ Запустить Basalt — сначала установите (пункт $(num basalt))"
+            fi ;;
+        basalt_model)
+            if step_installed basalt; then
+                echo "Basalt: скачать ещё одну модель (есть: $(basalt_models | paste -sd ' ' -))"
+            else
+                echo "Basalt: скачать ещё одну модель — сначала установите (пункт $(num basalt))"
             fi ;;
         polystrata)
             if [[ -d $POLYSTRATA_DIR/.git ]]; then
@@ -3545,7 +3710,7 @@ step_installed() {
 step_is_action() {
     case $1 in
         comfy_local|comfy_lan|swap_remove|deb_install|monitoring_start|monitoring_stop|ollama_toggle) return 0 ;;
-        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|basalt_run|polystrata_run|dsh_run|self_update) return 0 ;;
+        cutmovie_check|cutmovie_updates|cutmovie_update|cutmovie_run|strata_run|basalt_run|basalt_model|polystrata_run|dsh_run|self_update) return 0 ;;
     esac
     return 1
 }
@@ -3554,7 +3719,7 @@ step_is_action() {
 step_is_check() { [[ $1 == cutmovie_check || $1 == cutmovie_updates ]]; }
 
 # Пункты, которым не нужен sudo
-step_no_sudo() { [[ $1 == cutmovie_check || $1 == cutmovie_updates || $1 == cutmovie_update ]]; }
+step_no_sudo() { [[ $1 == cutmovie_check || $1 == cutmovie_updates || $1 == cutmovie_update || $1 == basalt_model ]]; }
 
 # Желаемый порт Cut Movie (из его настроек, иначе CUTMOVIE_PORT)
 cutmovie_port() {
@@ -3592,6 +3757,7 @@ run_step() {
         cutmovie_deps)    cutmovie_deps ;;
         strata)           install_llm strata ;;
         basalt)           install_basalt ;;
+        basalt_model)     basalt_more_models ;;
         polystrata)       install_llm polystrata ;;
         cooler)           install_cooler cpu ;;
         cooler_gpu)       install_cooler gpu ;;

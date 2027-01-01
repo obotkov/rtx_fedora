@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (34). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (35). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -58,15 +58,16 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 24 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
 | 25 | Basalt ([jesdga95/basalt](https://github.com/jesdga95/basalt)): Qwen4-35B-A3B, Gemma 4, Mistral 5 Nano, Qwen3.8-Flash-Next; последний релиз, повторный запуск — обновление |
 | 26 | ▶ Запуск Basalt — внутренний и внешний адрес для локальной сети, вход по ключу |
-| 27 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
-| 28 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
-| 29 | Кулер Ocypus Iota A62: температура процессора на дисплее (обычный режим) |
-| 30 | Кулер Ocypus Iota A62: температура видеокарты на дисплее |
-| 31 | DeepSeek Harness ([deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)): установить / обновить и подключить модели работающих Strata / Basalt / PolyStrata |
-| 32 | ▶ Запуск DeepSeek Harness с моделью Strata / Basalt / PolyStrata |
-| 33 | DeepSeek Harness — приложение для рабочего стола: установить / обновить и подключить модели |
-| 34 | Обновить этот скрипт с GitHub |
-| 35 | Всё по умолчанию (1 2 3 4 7 8) |
+| 27 | Basalt: скачать ещё одну модель — из списка или любую `.basalt` с Hugging Face по ссылке |
+| 28 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
+| 29 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
+| 30 | Кулер Ocypus Iota A62: температура процессора на дисплее (обычный режим) |
+| 31 | Кулер Ocypus Iota A62: температура видеокарты на дисплее |
+| 32 | DeepSeek Harness ([deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)): установить / обновить и подключить модели работающих Strata / Basalt / PolyStrata |
+| 33 | ▶ Запуск DeepSeek Harness с моделью Strata / Basalt / PolyStrata |
+| 34 | DeepSeek Harness — приложение для рабочего стола: установить / обновить и подключить модели |
+| 35 | Обновить этот скрипт с GitHub |
+| 36 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
@@ -75,7 +76,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 ./fedora-rtx5080-setup.sh 21 22     # обновить Cut Movie и запустить
 ./fedora-rtx5080-setup.sh 13        # остановить мониторинг
 ./fedora-rtx5080-setup.sh 10        # запустить / остановить Ollama
-./fedora-rtx5080-setup.sh 26 32     # Basalt и DeepSeek Harness вместе
+./fedora-rtx5080-setup.sh 26 33     # Basalt и DeepSeek Harness вместе
 ```
 
 ## Порты
@@ -108,7 +109,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 ## Strata и PolyStrata: общие файлы модели
 
 Обе программы качают Qwen3.8-Flash-Next с одной ревизии и кладут её одинаково (`models/<размер>/`).
-Перед установкой и после неё (пункты 23 и 27) скрипт отдаёт уже скачанные файлы второй программе через
+Перед установкой и после неё (пункты 23 и 28) скрипт отдаёт уже скачанные файлы второй программе через
 reflink (btrfs: место не тратится, файлы остаются независимыми), а если reflink недоступен — жёсткой
 ссылкой. Свои `packs/` и `mtp/` у каждой программы остаются отдельными: их собирает движок своей версии.
 
@@ -118,21 +119,25 @@ reflink (btrfs: место не тратится, файлы остаются н
 его с веб-страницей и API (порт 8150). Форк [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) рассчитан только
 на RTX 40, поэтому на RTX 50 скрипт берёт исходный проект, а на RTX 40 — форк.
 
-- Модели: Qwen4-35B-A3B (32 ГБ или сжатая 27 ГБ), Gemma 4 26B (18 ГБ), Mistral 5 Nano 95B (56 ГБ), Qwen3.8-Flash-Next (82 ГБ).
+- Модели: Qwen4-35B-A3B (32 ГБ или сжатая 27 ГБ), Gemma 4 26B (18 ГБ), Muse Glimmer 1.5 30B (сжатая, 13 ГБ), Inkling 2 Mini (19 ГБ), Mistral 5 Nano 95B (56 ГБ), Qwen3.8-Flash-Next (82 ГБ).
   Файлы `.basalt` свои: модели Strata и PolyStrata не подходят.
+- Ещё модели — пункт 27: список выше или ссылка на любую модель `.basalt` с Hugging Face
+  ([поиск](https://huggingface.co/models?search=basalt)). Он же меняет модель, которая загружается первой. Остальные
+  загружаются, когда их выбирают в приложении: одновременно работает одна, переключение занимает несколько минут.
 - При скачивании модели видна полоса: проценты, объём и скорость. При запуске Basalt сам показывает, сколько ГБ загружено в память.
 - Доступ по ключу из файла `api_key`; скрипт показывает его при запуске.
 - При запуске выводится сводка для DeepSeek Harness на другом компьютере в локальной сети: какие поля заполнить, адрес,
   ключ и имя модели. Если Basalt уже работает, пункт 26 в другом окне покажет её ещё раз.
 - Ошибка `could not reach http://…:8150/v1/models` на Mac обычно значит, что macOS не пускает приложение в локальную сеть:
   «Системные настройки → Конфиденциальность и безопасность → Локальная сеть» → включить DeepSeek Harness и перезапустить его.
-- Токен Hugging Face необязателен: модели открытые, но с токеном выше лимиты скачивания. Пункт 25 спросит его, проверит
-  и сохранит в `~/.cache/huggingface/token` — стандартное место, его видят и другие программы для Hugging Face.
+- Токен Hugging Face необязателен: модели открытые, но с токеном выше лимиты скачивания. Пункты 25 и 27 спросят его, проверят
+  и сохранят в `~/.cache/huggingface/token` — стандартное место, его видят и другие программы для Hugging Face.
   Создать токен (тип Read): <https://huggingface.co/settings/tokens>. Удалить или заменить: сотрите этот файл и запустите пункт снова.
 - Настройки моделей — в `basalt_config.json`; модель, стоящая первой, загружается при запуске.
 
 ```bash
-BASALT_MODEL=gemma4 ./fedora-rtx5080-setup.sh 25      # сразу эта модель: qwen4, qwen4-stq, gemma4, mistral5, flash-next
+BASALT_MODEL=gemma4 ./fedora-rtx5080-setup.sh 25      # сразу эта модель: qwen4, qwen4-stq, gemma4, muse, inkling, mistral5, flash-next
+BASALT_MODEL=jesdga/Gemma-4-Basalt ./fedora-rtx5080-setup.sh 27   # модель по имени репозитория
 BASALT_REF=v0.12.0 ./fedora-rtx5080-setup.sh 25       # конкретный релиз
 HF_TOKEN=hf_... ./fedora-rtx5080-setup.sh 25          # токен только на один запуск, без сохранения
 BASALT_API_KEY=секрет ./fedora-rtx5080-setup.sh 26    # свой ключ
@@ -140,14 +145,14 @@ BASALT_API_KEY=секрет ./fedora-rtx5080-setup.sh 26    # свой ключ
 
 ## PolyStrata: версия и параметры
 
-Пункт 27 ставит последний релиз PolyStrata с GitHub (сейчас `v0.2.20-poly.12`): для релиза есть готовый
+Пункт 28 ставит последний релиз PolyStrata с GitHub (сейчас `v0.2.20-poly.12`): для релиза есть готовый
 движок, ничего не собирается. Повторный запуск переходит на новый релиз, если он вышел. Ветка `main`
 обычно новее релиза, и движок для неё пришлось бы собирать из исходников, поэтому по умолчанию она не берётся.
 
 ```bash
-POLYSTRATA_REF=v0.2.20-poly.10 ./fedora-rtx5080-setup.sh 27   # конкретный релиз
-POLYSTRATA_REF=main ./fedora-rtx5080-setup.sh 27              # свежая ветка (сборка движка)
-POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 27   # сразу Qwen4 и BasinKV
+POLYSTRATA_REF=v0.2.20-poly.10 ./fedora-rtx5080-setup.sh 28   # конкретный релиз
+POLYSTRATA_REF=main ./fedora-rtx5080-setup.sh 28              # свежая ветка (сборка движка)
+POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 28   # сразу Qwen4 и BasinKV
 ```
 
 BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, до 256K, почти без роста видеопамяти: история
@@ -155,11 +160,11 @@ BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, д�
 
 ## DeepSeek Harness
 
-Пункт 31 ставит агента [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, пакет npm
-`@deepseek-ai/dsh`) и Node 24 из Fedora рядом с другими версиями Node. Пункт 32 открывает его веб-интерфейс.
+Пункт 32 ставит агента [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, пакет npm
+`@deepseek-ai/dsh`) и Node 24 из Fedora рядом с другими версиями Node. Пункт 33 открывает его веб-интерфейс.
 
-- Одной командой вместе с моделью: `24 32` (Strata), `26 32` (Basalt) или `28 32` (PolyStrata). Модель работает в окне, DSH — в фоне.
-- Если модель уже запущена в другом окне, достаточно пункта 32. Если запустить её позже, она подключится сама.
+- Одной командой вместе с моделью: `24 33` (Strata), `26 33` (Basalt) или `29 33` (PolyStrata). Модель работает в окне, DSH — в фоне.
+- Если модель уже запущена в другом окне, достаточно пункта 33. Если запустить её позже, она подключится сама.
 - Имя модели, размер контекста и поддержка картинок берутся у работающего сервера. Новые сессии начинаются с этой модели.
 - Нужен контекст от 64K: служебный текст DSH большой, а автосжатие разговора на меньшем окне не включается.
 - Агент выполняет команды и меняет файлы, а сам проект — предварительная версия без аудита безопасности.
@@ -168,24 +173,24 @@ BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, д�
 Модели подключаются слоем `~/.config/rtx_fedora/dsh-models.yml`; свои настройки веб-версии (`~/.dsh`) скрипт не меняет.
 
 ```bash
-DSH_WORKDIR=~/projects/site ./fedora-rtx5080-setup.sh 32   # другая рабочая папка
-DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 31        # конкретная версия
+DSH_WORKDIR=~/projects/site ./fedora-rtx5080-setup.sh 33   # другая рабочая папка
+DSH_VERSION=0.4.0-rc.2 ./fedora-rtx5080-setup.sh 32        # конкретная версия
 ```
 
 ### Приложение для рабочего стола
 
-Пункт 33 ставит официальное приложение DeepSeek Harness (AppImage, около 400 МБ) в `~/Applications` и добавляет ярлык
-в меню приложений. Веб-версия (пункты 31 и 32) для него не нужна. Файл скачивается с сервера DeepSeek и сверяется
+Пункт 34 ставит официальное приложение DeepSeek Harness (AppImage, около 400 МБ) в `~/Applications` и добавляет ярлык
+в меню приложений. Веб-версия (пункты 32 и 33) для него не нужна. Файл скачивается с сервера DeepSeek и сверяется
 по SHA-512. Обновить — тем же пунктом или в самом приложении.
 
-- Модели Strata / Basalt / PolyStrata подключаются сами, когда запущены из этого меню (пункты 24, 26, 28).
+- Модели Strata / Basalt / PolyStrata подключаются сами, когда запущены из этого меню (пункты 24, 26, 29).
 - Сначала запустите модель, потом приложение. Если открыть его раньше, оно попросит войти: нажмите Add API Key → Set up later.
-- Если модель запущена не отсюда, выберите пункт 33 ещё раз: он подключит работающую.
+- Если модель запущена не отсюда, выберите пункт 34 ещё раз: он подключит работающую.
 - Модель, выбранную в приложении вручную, скрипт не меняет.
 
 Если сервер DeepSeek отвечает ошибкой 522 (бывает при подключении из России), скачайте
 [файл](https://download.deepseek.com/desktop/dsh-latest-linux-x64.AppImage) через VPN или на другом компьютере, положите
-в «Загрузки» и снова запустите пункт 33. Другое место — `DSHD_FILE=/путь/к/файлу`.
+в «Загрузки» и снова запустите пункт 34. Другое место — `DSHD_FILE=/путь/к/файлу`.
 
 Приложение не принимает отдельный слой настроек, поэтому скрипт добавляет строки `llm-rtx-*` и модель по умолчанию
 в `~/.dsh/profiles/desktop/cordis.patch.yml`, а ключи серверов — в `~/.dsh/.env`. Остальные настройки сохраняются.
@@ -198,12 +203,12 @@ rm ~/Applications/DeepSeek-Harness.AppImage ~/.local/share/applications/deepseek
 
 ## Кулер Ocypus Iota A62
 
-Пункт 29 ставит драйвер дисплея [DerKyberTakt/ocypus-a62-linux](https://github.com/DerKyberTakt/ocypus-a62-linux)
+Пункт 30 ставит драйвер дисплея [DerKyberTakt/ocypus-a62-linux](https://github.com/DerKyberTakt/ocypus-a62-linux)
 (один файл на Python, версия закреплена по контрольной сумме) и службу `ocypus-a62` с автозапуском.
 Датчик выбирается сам: `k10temp` у AMD, `coretemp` у Intel. Дисплей двузначный: от 99 °C показывает 99.
 Кабель кулера подключается к разъёму USB 2.0 на материнской плате.
 
-Пункт 30 переключает дисплей на температуру видеокарты (из драйвера NVIDIA, как в `nvidia-smi`), пункт 29 возвращает
+Пункт 31 переключает дисплей на температуру видеокарты (из драйвера NVIDIA, как в `nvidia-smi`), пункт 30 возвращает
 процессор. Выбор сохраняется после перезагрузки. Температура всегда в °C. Что выбрано сейчас, видно в меню:
 сам дисплей источник не показывает.
 
@@ -211,7 +216,7 @@ rm ~/Applications/DeepSeek-Harness.AppImage ~/.local/share/applications/deepseek
 но формат команды другой.
 
 ```bash
-COOLER_METHOD=output ./fedora-rtx5080-setup.sh 29   # если дисплей не загорается
+COOLER_METHOD=output ./fedora-rtx5080-setup.sh 30   # если дисплей не загорается
 sudo systemctl disable --now ocypus-a62             # выключить
 ```
 
