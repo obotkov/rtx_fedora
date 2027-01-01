@@ -39,7 +39,9 @@
 #  30. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
 #      и подключить модели работающих Strata / Basalt / PolyStrata
 #  31. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
-#  32. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  32. DeepSeek Harness — приложение для рабочего стола (официальный AppImage + ярлык в меню): установить / обновить
+#      и подключить модели Strata / Basalt / PolyStrata; дальше они подключаются при запуске из этого меню
+#  33. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -50,18 +52,18 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 33           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 34           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 32           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 33           — обновить сам скрипт
 #      ./fedora-rtx5080-setup.sh 26 31        — Basalt и DeepSeek Harness вместе
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 33 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 34 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -2549,10 +2551,15 @@ dsh_connect() {   # dsh_connect [quiet]
     done
     (( ${#args[@]} > 0 )) || return 1
     dsh_keys
-    python3 - "$DSH_LAYER" "${1:-}" "${args[@]}" <<'PY'
-import json, os, sys, urllib.error, urllib.request
+    local profile=""
+    if dshd_installed; then
+        dshd_keys
+        profile="$DSHD_PROFILE"
+    fi
+    python3 - "$DSH_LAYER" "$profile" "${1:-}" "${args[@]}" <<'PY'
+import io, json, os, sys, urllib.error, urllib.request
 
-path, quiet, rest = sys.argv[1], sys.argv[2] == "quiet", sys.argv[3:]
+path, profile, quiet, rest = sys.argv[1], sys.argv[2], sys.argv[3] == "quiet", sys.argv[4:]
 rows, lines, default = [], [], None
 for app, title, port in zip(rest[::3], rest[1::3], rest[2::3]):
     env = f"RTX_DSH_{app.upper()}_KEY"
@@ -2613,7 +2620,74 @@ if text != old:
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(path + ".tmp", path)
-if text != old or not quiet:
+
+
+def connect_desktop():
+    """Приложение не принимает --patch: правим его cordis.patch.yml. В этом же файле оно хранит настройки
+    пользователя, поэтому меняем только свои строки (llm-rtx-*) и модель по умолчанию."""
+    from ruamel.yaml import YAML
+    from ruamel.yaml.comments import CommentedSeq
+    yaml = YAML()
+    yaml.preserve_quotes, yaml.width = True, 4096
+    try:
+        with open(profile, encoding="utf-8") as f:
+            doc = yaml.load(f)
+    except FileNotFoundError:
+        doc = None
+    if doc is None:
+        doc = CommentedSeq()
+    if not isinstance(doc, list):
+        raise ValueError("ожидался список")
+
+    def ours(row):
+        return isinstance(row, dict) and str(row.get("id", "")).startswith("llm-rtx-")
+
+    plain = lambda x: json.loads(json.dumps(x, default=str))
+    found = [r for item in doc if isinstance(item, dict) for r in item.get("insert") or [] if ours(r)]
+    changed = plain(found) != rows
+    if changed:
+        for i in range(len(doc) - 1, -1, -1):
+            inserted = doc[i].get("insert") if isinstance(doc[i], dict) else None
+            if not inserted or not any(ours(r) for r in inserted):
+                continue
+            for j in range(len(inserted) - 1, -1, -1):
+                if ours(inserted[j]):
+                    del inserted[j]
+            if not inserted:
+                del doc[i]
+        doc.append({"insert": rows})
+    # Модель, выбранную пользователем, не трогаем; свою меняем, только если она больше не работает
+    chosen = [x for x in doc if isinstance(x, dict) and x.get("id") == "agent-default-model" and x.get("config")]
+    if not chosen:
+        doc.append({"id": "agent-default-model", "config": default})
+        changed = True
+    else:
+        conf = chosen[-1]["config"]
+        running = {(r["config"]["provider"], m["id"]) for r in rows for m in r["config"]["models"]}
+        if (conf.get("provider") in ("strata", "basalt", "polystrata")
+                and (conf.get("provider"), conf.get("model")) not in running):
+            conf.update(default)
+            changed = True
+    if not changed:
+        return False
+    doc.fa.set_block_style()
+    out = io.StringIO()
+    yaml.dump(doc, out)
+    os.makedirs(os.path.dirname(profile), mode=0o700, exist_ok=True)
+    with open(profile + ".rtx-tmp", "w", encoding="utf-8") as f:
+        f.write(out.getvalue())
+    os.replace(profile + ".rtx-tmp", profile)
+    return True
+
+
+desktop = False
+if profile:
+    try:
+        desktop = connect_desktop()
+    except Exception as e:
+        if not quiet:
+            print(f"  ! приложение DeepSeek Harness: не удалось подключить модель, {profile} не изменён ({e})")
+if text != old or desktop or not quiet:
     print("\n".join(lines))
 PY
 }
@@ -2850,12 +2924,140 @@ EOF
     NOTES+=("Ocypus A62: температура процессора на дисплее, настройки — $COOLER_CONF.")
 }
 
+# --- DeepSeek Harness: приложение для рабочего стола ---------------------------
+# Официальный AppImage (apps/desktop в github.com/deepseek-ai/deepseek-harness). Адрес и контрольная сумма — из того же
+# списка обновлений на сервере DeepSeek, которым пользуется само приложение. Node и пункт dsh ему не нужны: всё внутри.
+# Модели — в его профиле (dsh_connect), ключи — в ~/.dsh/.env: из меню приложение запускается без переменных скрипта.
+DSHD_FEED="https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml"
+DSHD_APP="$HOME/Applications/DeepSeek-Harness.AppImage"
+DSHD_HOME="$HOME/.dsh"
+DSHD_PROFILE="$DSHD_HOME/profiles/desktop/cordis.patch.yml"
+
+dshd_installed() { [[ -x $DSHD_APP ]]; }
+# Имя процесса в Linux обрезается до 15 символов
+dshd_running() { pgrep -u "$(id -u)" -x deepseek-harnes >/dev/null 2>&1; }
+
+# SHA-512 файла в base64, как в списке обновлений
+dshd_sha512() {
+    python3 -c 'import base64, hashlib, sys
+with open(sys.argv[1], "rb") as f:
+    print(base64.b64encode(hashlib.file_digest(f, "sha512").digest()).decode())' "$1"
+}
+
+# Ключи серверов для приложения. Заданный раньше ключ заглушкой «local» не затираем.
+dshd_keys() {
+    dsh_keys
+    python3 - "$DSHD_HOME/.env" <<'PY'
+import os, sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as f:
+        old = f.read()
+except FileNotFoundError:
+    old = ""
+lines = old.splitlines()
+for app in ("STRATA", "BASALT", "POLYSTRATA"):
+    name = f"RTX_DSH_{app}_KEY"
+    value = os.environ[name]
+    at = [i for i, line in enumerate(lines) if line.startswith(name + "=")]
+    row = f"{name}='{value}'"
+    if not at:
+        lines.append(row)
+    elif value != "local":
+        lines[at[-1]] = row
+text = "\n".join(lines) + "\n"
+if text != old:
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path + ".rtx-tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".rtx-tmp", path)
+PY
+}
+
+# Ярлык и иконка — те же файлы, что создаёт приложение при запуске (с его меткой), поэтому второго ярлыка не будет
+dshd_shortcut() {
+    local data="$HOME/.local/share" icon="deepseek-harness" tmp png
+    local entry="$data/applications/deepseek-harness.desktop"
+    mkdir -p "$data/applications" "$data/pixmaps"
+    if [[ -e $entry ]] && ! grep -qx 'X-DeepSeek-Harness-Managed=true' "$entry"; then
+        return 0   # ярлык изменён пользователем
+    fi
+    tmp="$(mktemp -d)"
+    if (cd "$tmp" && "$DSHD_APP" --appimage-extract 'usr/share/icons/*' >/dev/null 2>&1); then
+        png="$(find "$tmp/squashfs-root" -type f -name 'deepseek-harness.png' 2>/dev/null | head -n1)"
+        if [[ -n $png ]]; then
+            install -m 644 "$png" "$data/pixmaps/deepseek-harness.png"
+            icon="$data/pixmaps/deepseek-harness.png"
+        fi
+    fi
+    rm -rf "$tmp"
+    cat > "$entry" <<EOF
+[Desktop Entry]
+Name=DeepSeek Harness
+Exec=/usr/bin/env -- "$DSHD_APP" %u
+X-DeepSeek-Harness-Managed=true
+Terminal=false
+Type=Application
+Icon=$icon
+StartupWMClass=deepseek-harness
+Comment=AI-агент на локальных моделях
+MimeType=x-scheme-handler/dsh;
+Categories=Development;
+EOF
+    update-desktop-database "$data/applications" 2>/dev/null || true
+}
+
+install_dsh_desktop() {
+    step "DeepSeek Harness: приложение → $DSHD_APP"
+    # AppImage требует FUSE; bubblewrap — песочница для команд агента (без неё он их не выполнит);
+    # ruamel-yaml правит настройки приложения, не теряя чужих строк
+    sudo dnf install -y fuse fuse-libs bubblewrap python3-ruamel-yaml desktop-file-utils
+
+    local feed version url sum
+    feed="$(curl -fsSL --retry 3 "$DSHD_FEED")" || die "не удалось получить список версий: $DSHD_FEED"
+    version="$(sed -n 's/^version: *//p' <<<"$feed" | head -n1)"
+    url="$(grep -oE 'https://download\.deepseek\.com/[^[:space:]]+\.AppImage' <<<"$feed" | head -n1 || true)"
+    sum="$(grep -oE '[A-Za-z0-9+/]{86}==' <<<"$feed" | head -n1 || true)"
+    [[ -n $url && -n $sum ]] || die "не разобрал список версий DeepSeek Harness: $DSHD_FEED"
+
+    if dshd_installed && [[ $(dshd_sha512 "$DSHD_APP") == "$sum" ]]; then
+        ok "Уже последняя версия: $version"
+    else
+        mkdir -p "$(dirname "$DSHD_APP")"
+        echo "  Версия $version (около 400 МБ): $url"
+        curl -fL --retry 3 --progress-bar -o "$DSHD_APP.part" "$url"
+        if [[ $(dshd_sha512 "$DSHD_APP.part") != "$sum" ]]; then
+            rm -f "$DSHD_APP.part"
+            die "контрольная сумма DeepSeek Harness не совпала — файл удалён, запустите пункт ещё раз"
+        fi
+        chmod +x "$DSHD_APP.part"
+        mv -f "$DSHD_APP.part" "$DSHD_APP"
+        ok "DeepSeek Harness $version установлен"
+        if dshd_running; then
+            warn "приложение сейчас открыто в старой версии — закройте его полностью (значок в трее → выход) и откройте снова"
+        fi
+    fi
+    dshd_shortcut
+    dshd_keys
+
+    local rc=0
+    dsh_connect || rc=$?
+    (( rc != 1 )) || echo "  Сейчас ни одна модель не запущена: она подключится, когда вы запустите её пунктом $(num strata_run), $(num basalt_run) или $(num polystrata_run)"
+    echo "  Открыть: меню приложений → DeepSeek Harness"
+    if (( rc != 0 )); then
+        echo "  Если приложение открыто раньше модели и просит войти: Add API Key → Set up later"
+    fi
+    NOTES+=("DeepSeek Harness (приложение): откройте из меню приложений. Агент выполняет команды и меняет файлы — выбирайте для него отдельную папку.")
+}
+
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler dsh dsh_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler dsh dsh_run dsh_desktop self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler dsh)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 33 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler dsh dsh_desktop)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 34 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -2980,6 +3182,12 @@ step_title() {
             else
                 echo "▶ Запустить DeepSeek Harness — сначала установите (пункт $(num dsh))"
             fi ;;
+        dsh_desktop)
+            if dshd_installed; then
+                echo "DeepSeek Harness, приложение для рабочего стола — обновить и подключить модели"
+            else
+                echo "DeepSeek Harness, приложение для рабочего стола (своё окно, ярлык в меню): установить"
+            fi ;;
         self_update)
             if self_is_clone; then
                 if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
@@ -3010,6 +3218,7 @@ step_installed() {
         polystrata)  llm_installed polystrata ;;
         cooler)      systemctl is-enabled ocypus-a62.service ;;
         dsh)         dsh_installed ;;
+        dsh_desktop) dshd_installed ;;
         cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
         *)           false ;;
     esac >/dev/null 2>&1
@@ -3069,6 +3278,7 @@ run_step() {
         polystrata)       install_llm polystrata ;;
         cooler)           install_cooler ;;
         dsh)              install_dsh ;;
+        dsh_desktop)      install_dsh_desktop ;;
     esac
 }
 
@@ -3376,7 +3586,11 @@ do_selection() {
     # В этом окне работает один сервер (ComfyUI или Strata); Cut Movie и DeepSeek Harness при этом — в фоне
     if [[ -n $comfy_mode || -n $llm_run ]]; then
         (( cut_run == 0 )) || start_cutmovie_bg
-        (( dsh_run == 0 )) || start_dsh_bg "$llm_run"
+        if (( dsh_run == 1 )); then start_dsh_bg "$llm_run"
+        elif [[ -n $llm_run ]] && dshd_installed; then
+            echo "  Приложение DeepSeek Harness: модель подключится к нему сама, когда загрузится"
+            dsh_watch
+        fi
         if [[ $llm_run == basalt ]]; then start_basalt
         elif [[ -n $llm_run ]]; then start_llm "$llm_run"
         else start_comfyui "$comfy_mode"; fi
