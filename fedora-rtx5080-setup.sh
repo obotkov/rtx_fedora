@@ -35,13 +35,14 @@
 #      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
 #  28. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
-#  29. Кулер Ocypus Iota A62: температура процессора на дисплее (служба с автозапуском)
-#  30. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
+#  29. Кулер Ocypus Iota A62: температура процессора на дисплее, °C (служба с автозапуском) — обычный режим
+#  30. Кулер Ocypus Iota A62: температура видеокарты на дисплее, °C; вернуть процессор — пункт 29
+#  31. DeepSeek Harness (github.com/deepseek-ai/deepseek-harness): агент с веб-интерфейсом — установить / обновить
 #      и подключить модели работающих Strata / Basalt / PolyStrata
-#  31. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
-#  32. DeepSeek Harness — приложение для рабочего стола (официальный AppImage + ярлык в меню): установить / обновить
+#  32. ▶ Запуск DeepSeek Harness: порт 3080; модель Strata / Basalt / PolyStrata подключается сама, даже если запущена позже
+#  33. DeepSeek Harness — приложение для рабочего стола (официальный AppImage + ярлык в меню): установить / обновить
 #      и подключить модели Strata / Basalt / PolyStrata; дальше они подключаются при запуске из этого меню
-#  33. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  34. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -52,18 +53,18 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 34           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 35           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 33           — обновить сам скрипт
-#      ./fedora-rtx5080-setup.sh 26 31        — Basalt и DeepSeek Harness вместе
+#      ./fedora-rtx5080-setup.sh 34           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 26 32        — Basalt и DeepSeek Harness вместе
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 34 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 35 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -136,8 +137,7 @@ DSH_PORT="${DSH_PORT:-3080}"
 COOLER_REPO="${COOLER_REPO:-DerKyberTakt/ocypus-a62-linux}"   # драйвер дисплея Ocypus Iota A62
 COOLER_REF="${COOLER_REF:-261b72e02a18ca9c3787e8dd657faded84c58c2d}"   # v0.2.0
 COOLER_SHA256="${COOLER_SHA256:-c66b8a764c8e1267ac183d4aae8abbc29f7fdc4f574b392f0d9c54d05563c066}"
-COOLER_UNIT="${COOLER_UNIT:-c}"                # c — °C, f — °F
-COOLER_METHOD="${COOLER_METHOD:-feature}"      # feature | output (если дисплей не загорается)
+COOLER_METHOD="${COOLER_METHOD:-}"             # feature | output (если дисплей не загорается); пусто — как в настройках, иначе feature
 
 LOG_FILE="${LOG_FILE:-$HOME/fedora-rtx5080-setup.log}"
 # ----------------------------------------------------------------------------
@@ -2877,14 +2877,81 @@ stop_dsh_bg() {
     ok "DeepSeek Harness остановлен"
 }
 
-# --- Кулер Ocypus Iota A62: температура процессора на дисплее ---------------------
+# --- Кулер Ocypus Iota A62: температура процессора или видеокарты на дисплее ------
 # Драйвер — один файл на Python без зависимостей: github.com/DerKyberTakt/ocypus-a62-linux (MIT).
 # Проект для A40 (moyunkz/ocypus-a40-digital-linux) здесь не подходит: у A62 тот же USB-код, но в пакете
 # нужны байты включения дисплея (0xFF 0xFF), и цифры стоят на другом месте.
 # Версия закреплена по коммиту и SHA-256: служба работает от root, подмена файла не пройдёт.
 COOLER_BIN=/usr/local/bin/ocypus-a62
 COOLER_CONF=/etc/ocypus-a62/config.toml
+COOLER_GPU_BIN=/usr/local/bin/ocypus-a62-gpu
 COOLER_UNIT_FILE=/etc/systemd/system/ocypus-a62.service
+
+# Что сейчас показывает служба: cpu, gpu или пусто (не установлена)
+cooler_source() {
+    [[ -r $COOLER_UNIT_FILE ]] || return 0
+    if grep -q "^ExecStart=$COOLER_GPU_BIN " "$COOLER_UNIT_FILE"; then echo gpu; else echo cpu; fi
+}
+
+# Температура видеокарты. Драйвер NVIDIA не даёт датчик в /sys/class/hwmon, откуда читает ocypus-a62, поэтому здесь
+# тот же драйвер дисплея, но с датчиком из NVML (библиотека драйвера, на которой работает и nvidia-smi).
+cooler_install_gpu_bin() {
+    local tmp
+    tmp="$(mktemp)"
+    cat > "$tmp" <<'PY'
+#!/usr/bin/python3 -IS
+# Создан fedora-rtx5080-setup.sh: ocypus-a62 с температурой видеокарты NVIDIA вместо процессора
+import ctypes
+import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("ocypus_a62", "/usr/local/bin/ocypus-a62")
+drv = module_from_spec(spec_from_loader("ocypus_a62", loader))
+loader.exec_module(drv)
+
+
+class GpuSensor(drv.Sensor):
+    """Температура первой видеокарты NVIDIA, °C."""
+
+    __slots__ = ("nvml", "card")
+
+    def _locate(self):
+        try:
+            self.nvml = ctypes.CDLL("libnvidia-ml.so.1")
+        except OSError as exc:
+            self._fail(f"нет библиотеки драйвера NVIDIA ({exc})")
+        self.card = ctypes.c_void_p()
+        rc = self.nvml.nvmlInit_v2()
+        if rc == 0:
+            rc = self.nvml.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(0), ctypes.byref(self.card))
+        if rc != 0:
+            self._fail(f"драйвер NVIDIA не отвечает (NVML {rc})")
+        name = ctypes.create_string_buffer(96)
+        self.nvml.nvmlDeviceGetName(self.card, name, ctypes.c_uint(len(name)))
+        self.description = f"GPU {name.value.decode(errors='replace')}"
+
+    def read_celsius(self):
+        value = ctypes.c_uint()
+        rc = self.nvml.nvmlDeviceGetTemperature(self.card, ctypes.c_int(0), ctypes.byref(value))
+        if rc != 0:
+            self._fail(f"видеокарта не отдала температуру (NVML {rc})")
+        return float(value.value)
+
+    @staticmethod
+    def _fail(msg):
+        # Выходим, а не ждём: systemd перезапустит службу и заново откроет ей доступ к /dev/nvidia*
+        drv.die(msg, 1)
+
+
+drv.Sensor = GpuSensor
+sys.exit(drv.main())
+PY
+    sudo install -m 755 "$tmp" "$COOLER_GPU_BIN"
+    rm -f "$tmp"
+    sudo restorecon "$COOLER_GPU_BIN" 2>/dev/null || true
+}
 
 # Подключён ли дисплей кулера по USB (определяется как «SEMICO USB Gaming Keyboard»)
 cooler_connected() {
@@ -2913,9 +2980,20 @@ cooler_state() {
     if systemctl is-active -q ocypus-a62.service 2>/dev/null; then echo "работает"; else echo "остановлено"; fi
 }
 
-install_cooler() {
-    local tmp sensor label connected=0
-    step "Ocypus Iota A62: температура процессора на дисплее"
+install_cooler() {   # install_cooler cpu|gpu
+    local source=$1 tmp sensor label method connected=0 before what=процессора title="CPU temperature" bin=$COOLER_BIN devices="" blank=""
+    if [[ $source == gpu ]]; then
+        what=видеокарты; title="GPU temperature"; bin=$COOLER_GPU_BIN
+        # Имена из /proc/devices; nvidia* — это /dev/nvidia0 и /dev/nvidiactl
+        devices=$'\nDeviceAllow=char-nvidia* rw'
+        # Если видеокарта перестала отвечать — погасить дисплей, а не оставлять на нём старую цифру
+        blank=$'\n'"ExecStopPost=-$COOLER_BIN -c $COOLER_CONF blank"
+    fi
+    step "Ocypus Iota A62: температура $what на дисплее"
+    before="$(cooler_source)"
+    if [[ $source == gpu ]] && ! nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader >/dev/null 2>&1; then
+        die "драйвер NVIDIA не отвечает (nvidia-smi). Сначала установите его: пункт $(num nvidia), затем перезагрузка"
+    fi
 
     sensor="$(cooler_sensor)"
     if [[ -z $sensor ]]; then
@@ -2927,48 +3005,59 @@ install_cooler() {
     case $sensor in
         k10temp)  label="Tctl" ;;
         coretemp) label="Package id 0" ;;
-        *) die "не найден датчик температуры процессора (k10temp у AMD, coretemp у Intel). Проверьте: cat /sys/class/hwmon/hwmon*/name" ;;
+        *) [[ $source == gpu ]] || die "не найден датчик температуры процессора (k10temp у AMD, coretemp у Intel). Проверьте: cat /sys/class/hwmon/hwmon*/name" ;;
     esac
-    ok "датчик: $sensor ($label)"
-
-    tmp="$(mktemp)"
-    curl -fsSL "https://raw.githubusercontent.com/${COOLER_REPO}/${COOLER_REF}/ocypus-a62.py" -o "$tmp"
-    if ! echo "$COOLER_SHA256  $tmp" | sha256sum -c --status; then
-        rm -f "$tmp"
-        die "контрольная сумма драйвера не совпала — не устанавливаю (ожидалась $COOLER_SHA256)"
+    if [[ $source == gpu ]]; then
+        ok "датчик: $(nvidia-smi --query-gpu=name,temperature.gpu --format=csv,noheader | head -n1) °C"
+    else
+        ok "датчик: $sensor ($label)"
     fi
-    sudo install -m 755 "$tmp" "$COOLER_BIN"
-    rm -f "$tmp"
-    sudo restorecon "$COOLER_BIN" 2>/dev/null || true
-    ok "драйвер: $COOLER_BIN"
 
+    if ! echo "$COOLER_SHA256  $COOLER_BIN" | sha256sum -c --status 2>/dev/null; then
+        tmp="$(mktemp)"
+        curl -fsSL "https://raw.githubusercontent.com/${COOLER_REPO}/${COOLER_REF}/ocypus-a62.py" -o "$tmp"
+        if ! echo "$COOLER_SHA256  $tmp" | sha256sum -c --status; then
+            rm -f "$tmp"
+            die "контрольная сумма драйвера не совпала — не устанавливаю (ожидалась $COOLER_SHA256)"
+        fi
+        sudo install -m 755 "$tmp" "$COOLER_BIN"
+        rm -f "$tmp"
+        sudo restorecon "$COOLER_BIN" 2>/dev/null || true
+    fi
+    [[ $source == cpu ]] || cooler_install_gpu_bin
+    ok "драйвер: $bin"
+
+    # Способ отправки, подобранный раньше, при переключении сохраняется
+    method=$COOLER_METHOD
+    [[ -n $method ]] || method="$(sed -n 's/^method *= *"\([a-z]*\)".*/\1/p' "$COOLER_CONF" 2>/dev/null | head -n1 || true)"
     sudo mkdir -p "$(dirname "$COOLER_CONF")"
     sudo tee "$COOLER_CONF" >/dev/null <<EOF
 # Дисплей Ocypus Iota A62. После изменения: sudo systemctl restart ocypus-a62
 interval = 2.0          # как часто обновлять, секунды
-unit = "${COOLER_UNIT}"              # c — °C, f — °F
-method = "${COOLER_METHOD}"     # feature; если дисплей не загорается — output
+unit = "c"              # °C
+method = "${method:-feature}"     # feature; если дисплей не загорается — output
 blank_on_exit = true    # гасить дисплей при остановке службы
 
+# Датчик процессора (видеокарту читает ocypus-a62-gpu, ему этот раздел не нужен)
 [sensor]
-hwmon = "${sensor}"
-label = "${label}"
+hwmon = "${sensor:-k10temp}"
+label = "${label:-Tctl}"
 EOF
 
-    # Служба системная: дисплей работает и до входа в систему. Из прав — только устройства hidraw.
+    # Служба системная: дисплей работает и до входа в систему. Из прав — только устройства hidraw (и видеокарта, если показываем её).
     sudo tee "$COOLER_UNIT_FILE" >/dev/null <<EOF
 [Unit]
-Description=Ocypus Iota A62: CPU temperature on the cooler display
+Description=Ocypus Iota A62: $title on the cooler display
 
 [Service]
-ExecStart=$COOLER_BIN -c $COOLER_CONF run
+ExecStart=$bin -c $COOLER_CONF run$blank
 Restart=always
 RestartSec=5
 Nice=10
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 DevicePolicy=closed
-DeviceAllow=char-hidraw rw
+DeviceAllow=char-hidraw rw$devices
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -2991,9 +3080,13 @@ EOF
         ok "дисплей найден (USB 1a2c:434d)"
         # Проверка до запуска службы, чтобы они не писали в дисплей одновременно
         sudo systemctl stop ocypus-a62.service 2>/dev/null || true
-        echo "  Проверка: на кулере по очереди появятся 12, 34 и температура процессора"
-        sudo "$COOLER_BIN" -c "$COOLER_CONF" test --hold 3 \
-            || warn "проверка не прошла — сообщение выше"
+        if [[ -n $before && $before != "$source" ]]; then
+            echo "  Переключаю дисплей на температуру $what"
+        else
+            echo "  Проверка: на кулере по очереди появятся 12, 34 и температура $what"
+            sudo "$bin" -c "$COOLER_CONF" test --hold 3 \
+                || warn "проверка не прошла — сообщение выше"
+        fi
     else
         warn "дисплей не найден по USB (1a2c:434d). Подключите кабель кулера к разъёму USB 2.0 на плате (F_USB) при выключенном компьютере."
         echo "  Служба всё равно включена: температура появится сама, когда дисплей будет подключён"
@@ -3003,17 +3096,19 @@ EOF
     sudo systemctl restart ocypus-a62.service
     sleep 2
     if systemctl is-active -q ocypus-a62.service; then
-        ok "служба ocypus-a62 работает и запускается при загрузке"
+        ok "служба работает: температура $what, °C; так будет и после перезагрузки"
     else
         warn "служба не запустилась — последние строки журнала:"
         sudo journalctl -u ocypus-a62.service -n 15 --no-pager || true
         return 0
     fi
     if (( connected == 1 )); then
-        echo "  Дисплей пустой или цифры неверные — другой способ отправки: COOLER_METHOD=output $0 $(num cooler)"
+        echo "  Дисплей пустой или цифры неверные — другой способ отправки: COOLER_METHOD=output $0 $(num "$([[ $source == gpu ]] && echo cooler_gpu || echo cooler)")"
     fi
+    if [[ $source == gpu ]]; then echo "  Вернуть температуру процессора: пункт $(num cooler)"
+    else echo "  Показывать температуру видеокарты: пункт $(num cooler_gpu)"; fi
     echo "  Выключить: sudo systemctl disable --now ocypus-a62 · журнал: journalctl -u ocypus-a62"
-    NOTES+=("Ocypus A62: температура процессора на дисплее, настройки — $COOLER_CONF.")
+    NOTES+=("Ocypus A62: температура $what на дисплее, настройки — $COOLER_CONF.")
 }
 
 # --- DeepSeek Harness: приложение для рабочего стола ---------------------------
@@ -3224,10 +3319,10 @@ install_dsh_desktop() {
 
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler dsh dsh_run dsh_desktop self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run basalt basalt_run polystrata polystrata_run cooler cooler_gpu dsh dsh_run dsh_desktop self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler dsh dsh_desktop)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 34 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata basalt polystrata cooler cooler_gpu dsh dsh_desktop)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 35 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -3338,7 +3433,13 @@ step_title() {
             if step_installed cooler; then
                 echo "Кулер Ocypus Iota A62: температура процессора на дисплее (сейчас $(cooler_state))"
             else
-                echo "Кулер Ocypus Iota A62: включить температуру процессора на дисплее"
+                echo "Кулер Ocypus Iota A62: показывать температуру процессора"
+            fi ;;
+        cooler_gpu)
+            if step_installed cooler_gpu; then
+                echo "Кулер Ocypus Iota A62: температура видеокарты на дисплее (сейчас $(cooler_state))"
+            else
+                echo "Кулер Ocypus Iota A62: показывать температуру видеокарты"
             fi ;;
         dsh)
             if dsh_installed; then
@@ -3386,7 +3487,8 @@ step_installed() {
         strata)      llm_installed strata ;;
         basalt)      basalt_installed ;;
         polystrata)  llm_installed polystrata ;;
-        cooler)      systemctl is-enabled ocypus-a62.service ;;
+        cooler)      [[ $(cooler_source) == cpu ]] && systemctl is-enabled ocypus-a62.service ;;
+        cooler_gpu)  [[ $(cooler_source) == gpu ]] && systemctl is-enabled ocypus-a62.service ;;
         dsh)         dsh_installed ;;
         dsh_desktop) dshd_installed ;;
         cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
@@ -3446,7 +3548,8 @@ run_step() {
         strata)           install_llm strata ;;
         basalt)           install_basalt ;;
         polystrata)       install_llm polystrata ;;
-        cooler)           install_cooler ;;
+        cooler)           install_cooler cpu ;;
+        cooler_gpu)       install_cooler gpu ;;
         dsh)              install_dsh ;;
         dsh_desktop)      install_dsh_desktop ;;
     esac
