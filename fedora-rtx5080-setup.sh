@@ -192,6 +192,18 @@ preflight() {   # preflight [1|0] — 0: выбранным пунктам sudo 
     fi
 }
 
+# dnf, который переживает недоступность openh264. Этот пакет лежит не в зеркалах Fedora, а на сервере Cisco
+# (ciscobinary.openh264.org), который открывается не из всех сетей, а dnf из-за него отменяет всё остальное.
+# При ошибке — ещё одна попытка без этого репозитория; уже скачанные пакеты берутся из кеша.
+CISCO_REPO_FILE=/etc/yum.repos.d/fedora-cisco-openh264.repo
+dnf_try() {
+    if sudo dnf "$@"; then return 0; fi
+    [[ -f $CISCO_REPO_FILE ]] || die "dnf $1 не выполнен — причина выше"
+    warn "dnf завершился с ошибкой — повторяю без репозитория openh264 (сервер Cisco доступен не из всех сетей)"
+    sudo dnf "$@" --disable-repo=fedora-cisco-openh264 || die "dnf $1 не выполнен и без репозитория openh264 — причина выше"
+    NOTES+=("Репозиторий openh264 (Cisco) был пропущен: dnf с ним завершался ошибкой. Если позже откроется — 'sudo dnf upgrade'.")
+}
+
 # --- 1. RPM Fusion ------------------------------------------------------------
 install_rpmfusion() {
     step "RPM Fusion"
@@ -207,7 +219,7 @@ install_rpmfusion() {
     sudo dnf install -y rpmfusion-\*-appstream-data >/dev/null 2>&1 || true
 
     step "Обновление системы (может занять время)"
-    sudo dnf upgrade --refresh -y
+    dnf_try upgrade --refresh -y
     ok "система обновлена"
 
     sudo dnf install -y git curl wget tar unzip which pciutils
@@ -1394,7 +1406,7 @@ cm_install_system_pkgs() {
     # ffmpeg — из RPM Fusion: в ffmpeg-free нет vid.stab
     if ! rpm -q ffmpeg >/dev/null 2>&1; then
         if rpm -q ffmpeg-free >/dev/null 2>&1; then
-            sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
+            dnf_try swap -y ffmpeg-free ffmpeg --allowerasing
         else
             pkgs+=(ffmpeg)
         fi
@@ -1407,7 +1419,7 @@ cm_install_system_pkgs() {
         if ! sudo dnf install -y "${pkgs[@]}"; then
             warn "$CUTMOVIE_PYTHON недоступен — беру системный python3"
             pkgs=("${pkgs[@]/$CUTMOVIE_PYTHON/python3}")
-            sudo dnf install -y "${pkgs[@]}"
+            dnf_try install -y "${pkgs[@]}"
         fi
     else
         ok "системные пакеты уже есть"
