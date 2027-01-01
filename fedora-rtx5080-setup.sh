@@ -2356,14 +2356,23 @@ hf_token_setup() {
     done
 }
 
-# hf download с нужным токеном; неверный мешал бы качать даже открытые модели
+# hf download с нужным токеном; неверный мешал бы качать даже открытые модели.
+# hf рисует полосу загрузки, только если пишет прямо в терминал, а вывод пунктов идёт через tee в лог, —
+# поэтому его вывод отправляется в терминал напрямую (и лог не забивается тысячами строк полосы).
 hf_download() {
+    local envs=(-u HF_HUB_DISABLE_PROGRESS_BARS)
     if [[ $HF_MODE == anon ]]; then
-        env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv tool run --from huggingface-hub hf download "$@"
+        envs+=(-u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN HF_HUB_DISABLE_IMPLICIT_TOKEN=1)
     elif [[ -n $HF_TOKEN ]]; then
-        HF_TOKEN="$HF_TOKEN" uv tool run --from huggingface-hub hf download "$@"
+        export HF_TOKEN
     else
-        env -u HF_TOKEN uv tool run --from huggingface-hub hf download "$@"
+        envs+=(-u HF_TOKEN)
+    fi
+    local cmd=(env "${envs[@]}" uv tool run --from huggingface-hub hf download "$@")
+    if [[ -t 0 ]] && { : > /dev/tty; } 2>/dev/null; then
+        "${cmd[@]}" > /dev/tty 2>&1
+    else
+        "${cmd[@]}"
     fi
 }
 
@@ -2382,6 +2391,7 @@ basalt_add_model() {
             warn "модель не скачалась — запустите пункт $(num basalt) ещё раз (загрузка продолжится)"
             return 0
         fi
+        ok "$name скачана"
     fi
     python3 - "$BASALT_DIR/basalt_config.json" "$key" "models/$file" "$kv" "$BASALT_CONTEXT" <<'PY' || return 0
 import json, os, sys
