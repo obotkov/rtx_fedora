@@ -32,7 +32,8 @@
 #      Qwen3.6, Gemma 4, LFM2.5 и др. → ~/Documents/PolyStrata. Ставится последний релиз (готовый движок),
 #      повторный запуск обновляет до нового релиза; POLYSTRATA_REF=v0.2.20-poly.10 — конкретный релиз
 #  26. ▶ Запуск PolyStrata: внутренний и внешний адрес (локальная сеть); порт 8120, а если занят — следующий
-#  27. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
+#  27. Кулер Ocypus Iota A62: температура процессора на дисплее (служба с автозапуском)
+#  28. Обновить этот скрипт с GitHub (github.com/obotkov/rtx_fedora)
 #
 #  Установка одной командой (скачает репозиторий в ~/rtx_fedora и откроет меню):
 #      curl -fsSL https://raw.githubusercontent.com/obotkov/rtx_fedora/main/install.sh | bash
@@ -43,17 +44,17 @@
 #  Запуск (от обычного пользователя, НЕ от root):
 #      ./fedora-rtx5080-setup.sh              — меню: выбрать нужные пункты цифрами
 #      ./fedora-rtx5080-setup.sh 2 3          — сразу пункты 2 и 3, без меню
-#      ./fedora-rtx5080-setup.sh 28           — всё, что включено по умолчанию
+#      ./fedora-rtx5080-setup.sh 29           — всё, что включено по умолчанию
 #      ./fedora-rtx5080-setup.sh 5            — ComfyUI локально (Ctrl+C — остановить)
 #      ./fedora-rtx5080-setup.sh 6            — ComfyUI для локальной сети
 #      ./fedora-rtx5080-setup.sh 21 22        — обновить Cut Movie и запустить
-#      ./fedora-rtx5080-setup.sh 27           — обновить сам скрипт
+#      ./fedora-rtx5080-setup.sh 28           — обновить сам скрипт
 #      ./fedora-rtx5080-setup.sh 13           — остановить мониторинг
 #      ./fedora-rtx5080-setup.sh 10           — запустить / остановить Ollama
 #
 #  Настройки можно переопределить переменными окружения, например:
 #      POWER_LIMIT_W=280 SWAP_SIZE_GB=32 ./fedora-rtx5080-setup.sh 3 14
-#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 28 меню).
+#  INSTALL_*=1/0 задают, что входит в «всё» (пункт 29 меню).
 #
 #  Скрипт можно запускать повторно — уже сделанные шаги пропускаются
 #  или обновляются.
@@ -110,6 +111,12 @@ POLYSTRATA_MIN_FREE_GB="${POLYSTRATA_MIN_FREE_GB:-50}"   # модели от 11 
 POLYSTRATA_REF="${POLYSTRATA_REF:-latest}"
 POLYSTRATA_FAMILY="${POLYSTRATA_FAMILY:-}"     # сразу эта модель: qwen4, qwen36, glm, gemma4 … (пусто — спросит установщик)
 POLYSTRATA_BASINKV="${POLYSTRATA_BASINKV:-}"   # 1 — BasinKV (длинный контекст в малой видеопамяти), 0 — нет, пусто — спросить
+
+COOLER_REPO="${COOLER_REPO:-DerKyberTakt/ocypus-a62-linux}"   # драйвер дисплея Ocypus Iota A62
+COOLER_REF="${COOLER_REF:-261b72e02a18ca9c3787e8dd657faded84c58c2d}"   # v0.2.0
+COOLER_SHA256="${COOLER_SHA256:-c66b8a764c8e1267ac183d4aae8abbc29f7fdc4f574b392f0d9c54d05563c066}"
+COOLER_UNIT="${COOLER_UNIT:-c}"                # c — °C, f — °F
+COOLER_METHOD="${COOLER_METHOD:-feature}"      # feature | output (если дисплей не загорается)
 
 LOG_FILE="${LOG_FILE:-$HOME/fedora-rtx5080-setup.log}"
 # ----------------------------------------------------------------------------
@@ -2139,12 +2146,151 @@ update_self() {
     SELF_NEW="$SCRIPT_PATH"
 }
 
+# --- Кулер Ocypus Iota A62: температура процессора на дисплее ---------------------
+# Драйвер — один файл на Python без зависимостей: github.com/DerKyberTakt/ocypus-a62-linux (MIT).
+# Проект для A40 (moyunkz/ocypus-a40-digital-linux) здесь не подходит: у A62 тот же USB-код, но в пакете
+# нужны байты включения дисплея (0xFF 0xFF), и цифры стоят на другом месте.
+# Версия закреплена по коммиту и SHA-256: служба работает от root, подмена файла не пройдёт.
+COOLER_BIN=/usr/local/bin/ocypus-a62
+COOLER_CONF=/etc/ocypus-a62/config.toml
+COOLER_UNIT_FILE=/etc/systemd/system/ocypus-a62.service
+
+# Подключён ли дисплей кулера по USB (определяется как «SEMICO USB Gaming Keyboard»)
+cooler_connected() {
+    local d
+    for d in /sys/bus/usb/devices/*; do
+        if [[ -r $d/idVendor && -r $d/idProduct ]] \
+            && [[ $(< "$d/idVendor") == 1a2c && $(< "$d/idProduct") == 434d ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Датчик температуры процессора: «k10temp» (AMD) или «coretemp» (Intel); пусто — не найден
+cooler_sensor() {
+    local f name
+    for f in /sys/class/hwmon/hwmon*/name; do
+        [[ -r $f ]] || continue
+        name="$(< "$f")"
+        if [[ $name == k10temp || $name == coretemp ]]; then echo "$name"; return 0; fi
+    done
+    return 0
+}
+
+cooler_state() {
+    if systemctl is-active -q ocypus-a62.service 2>/dev/null; then echo "работает"; else echo "остановлено"; fi
+}
+
+install_cooler() {
+    local tmp sensor label connected=0
+    step "Ocypus Iota A62: температура процессора на дисплее"
+
+    sensor="$(cooler_sensor)"
+    if [[ -z $sensor ]]; then
+        # Модуль обычно загружается сам; лишний для этого процессора просто не загрузится
+        sudo modprobe k10temp 2>/dev/null || true
+        sudo modprobe coretemp 2>/dev/null || true
+        sensor="$(cooler_sensor)"
+    fi
+    case $sensor in
+        k10temp)  label="Tctl" ;;
+        coretemp) label="Package id 0" ;;
+        *) die "не найден датчик температуры процессора (k10temp у AMD, coretemp у Intel). Проверьте: cat /sys/class/hwmon/hwmon*/name" ;;
+    esac
+    ok "датчик: $sensor ($label)"
+
+    tmp="$(mktemp)"
+    curl -fsSL "https://raw.githubusercontent.com/${COOLER_REPO}/${COOLER_REF}/ocypus-a62.py" -o "$tmp"
+    if ! echo "$COOLER_SHA256  $tmp" | sha256sum -c --status; then
+        rm -f "$tmp"
+        die "контрольная сумма драйвера не совпала — не устанавливаю (ожидалась $COOLER_SHA256)"
+    fi
+    sudo install -m 755 "$tmp" "$COOLER_BIN"
+    rm -f "$tmp"
+    sudo restorecon "$COOLER_BIN" 2>/dev/null || true
+    ok "драйвер: $COOLER_BIN"
+
+    sudo mkdir -p "$(dirname "$COOLER_CONF")"
+    sudo tee "$COOLER_CONF" >/dev/null <<EOF
+# Дисплей Ocypus Iota A62. После изменения: sudo systemctl restart ocypus-a62
+interval = 2.0          # как часто обновлять, секунды
+unit = "${COOLER_UNIT}"              # c — °C, f — °F
+method = "${COOLER_METHOD}"     # feature; если дисплей не загорается — output
+blank_on_exit = true    # гасить дисплей при остановке службы
+
+[sensor]
+hwmon = "${sensor}"
+label = "${label}"
+EOF
+
+    # Служба системная: дисплей работает и до входа в систему. Из прав — только устройства hidraw.
+    sudo tee "$COOLER_UNIT_FILE" >/dev/null <<EOF
+[Unit]
+Description=Ocypus Iota A62: CPU temperature on the cooler display
+
+[Service]
+ExecStart=$COOLER_BIN -c $COOLER_CONF run
+Restart=always
+RestartSec=5
+Nice=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=char-hidraw rw
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload
+
+    if systemctl is-active -q ocypus-lcd.service 2>/dev/null; then
+        warn "работает ocypus-lcd.service (драйвер для A40) — он пишет в тот же дисплей. Отключить: sudo systemctl disable --now ocypus-lcd"
+    fi
+
+    if cooler_connected; then
+        connected=1
+        ok "дисплей найден (USB 1a2c:434d)"
+        # Проверка до запуска службы, чтобы они не писали в дисплей одновременно
+        sudo systemctl stop ocypus-a62.service 2>/dev/null || true
+        echo "  Проверка: на кулере по очереди появятся 12, 34 и температура процессора"
+        sudo "$COOLER_BIN" -c "$COOLER_CONF" test --hold 3 \
+            || warn "проверка не прошла — сообщение выше"
+    else
+        warn "дисплей не найден по USB (1a2c:434d). Подключите кабель кулера к разъёму USB 2.0 на плате (F_USB) при выключенном компьютере."
+        echo "  Служба всё равно включена: температура появится сама, когда дисплей будет подключён"
+    fi
+
+    sudo systemctl enable -q ocypus-a62.service
+    sudo systemctl restart ocypus-a62.service
+    sleep 2
+    if systemctl is-active -q ocypus-a62.service; then
+        ok "служба ocypus-a62 работает и запускается при загрузке"
+    else
+        warn "служба не запустилась — последние строки журнала:"
+        sudo journalctl -u ocypus-a62.service -n 15 --no-pager || true
+        return 0
+    fi
+    if (( connected == 1 )); then
+        echo "  Дисплей пустой или цифры неверные — другой способ отправки: COOLER_METHOD=output $0 $(num cooler)"
+    fi
+    echo "  Выключить: sudo systemctl disable --now ocypus-a62 · журнал: journalctl -u ocypus-a62"
+    NOTES+=("Ocypus A62: температура процессора на дисплее, настройки — $COOLER_CONF.")
+}
+
 # --- Пункты меню ---------------------------------------------------------------
 # Порядок в меню (номер = позиция + 1)
-MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run self_update)
+MENU=(rpmfusion nvidia power_limit comfyui comfy_local comfy_lan llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_add swap_remove deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update cutmovie_run strata strata_run polystrata polystrata_run cooler self_update)
 # Порядок выполнения выбранного (swap сначала удаляется, потом создаётся)
-RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata)
-MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 28 — всё по умолчанию
+RUN_ORDER=(rpmfusion nvidia power_limit comfyui llama lmstudio ollama ollama_toggle monitoring monitoring_start monitoring_stop swap_remove swap_add deb_install cutmovie_check cutmovie cutmovie_deps cutmovie_updates cutmovie_update strata polystrata cooler)
+MENU_ALL=$(( ${#MENU[@]} + 1 ))   # 29 — всё по умолчанию
 MENU_EXIT=0
 
 # Номер пункта меню по имени: «пункт $(num cutmovie)» не ломается, когда пункты добавляются
@@ -2238,6 +2384,12 @@ step_title() {
             else
                 echo "▶ Запустить PolyStrata — сначала установите (пункт $(num polystrata))"
             fi ;;
+        cooler)
+            if step_installed cooler; then
+                echo "Кулер Ocypus Iota A62: температура процессора на дисплее (сейчас $(cooler_state))"
+            else
+                echo "Кулер Ocypus Iota A62: включить температуру процессора на дисплее"
+            fi ;;
         self_update)
             if self_is_clone; then
                 if [[ -n $SELF_BEHIND && $SELF_BEHIND != 0 ]]; then
@@ -2265,6 +2417,7 @@ step_installed() {
         cutmovie)    [[ -x $CUTMOVIE_DIR/.venv/bin/uvicorn && -x $CUTMOVIE_LAUNCHER ]] ;;
         strata)      llm_installed strata ;;
         polystrata)  llm_installed polystrata ;;
+        cooler)      systemctl is-enabled ocypus-a62.service ;;
         cutmovie_deps) cm_has_modules torch open_clip ultralytics && command -v ollama ;;
         *)           false ;;
     esac >/dev/null 2>&1
@@ -2321,6 +2474,7 @@ run_step() {
         cutmovie_deps)    cutmovie_deps ;;
         strata)           install_llm strata ;;
         polystrata)       install_llm polystrata ;;
+        cooler)           install_cooler ;;
     esac
 }
 

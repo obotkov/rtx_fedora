@@ -24,7 +24,7 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 
 ## Обновление
 
-В меню есть пункт **«Обновить этот скрипт с GitHub»** (27). При запуске меню скрипт сам проверяет,
+В меню есть пункт **«Обновить этот скрипт с GitHub»** (28). При запуске меню скрипт сам проверяет,
 есть ли новая версия, и пишет об этом вверху. Обновление — `git pull` и перезапуск меню.
 Повторный запуск команды установки тоже обновляет скрипт.
 
@@ -58,8 +58,9 @@ git clone https://github.com/obotkov/rtx_fedora.git ~/rtx_fedora
 | 24 | ▶ Запуск Strata — внутренний и внешний адрес для локальной сети |
 | 25 | PolyStrata ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata)): Qwen4-35B-A3B, GLM 5.3 Flash, DeepSeek V4 Flash, Qwen3.6, Gemma 4, LFM2.5 и др.; последний релиз, повторный запуск — обновление |
 | 26 | ▶ Запуск PolyStrata — внутренний и внешний адрес для локальной сети |
-| 27 | Обновить этот скрипт с GitHub |
-| 28 | Всё по умолчанию (1 2 3 4 7 8) |
+| 27 | Кулер Ocypus Iota A62: температура процессора на дисплее |
+| 28 | Обновить этот скрипт с GitHub |
+| 29 | Всё по умолчанию (1 2 3 4 7 8) |
 
 Можно выбрать несколько пунктов: `2 3`, `4,5`, `1-3`. Без меню — номерами в аргументах:
 
@@ -116,6 +117,22 @@ POLYSTRATA_FAMILY=qwen4 POLYSTRATA_BASINKV=1 ./fedora-rtx5080-setup.sh 25   # с
 
 BasinKV (с `v0.2.20-poly.10`) держит длинный контекст, до 256K, почти без роста видеопамяти: история
 разговора уходит в RAM. Скрипт спрашивает о нём при установке новой модели.
+
+## Кулер Ocypus Iota A62
+
+Пункт 27 ставит драйвер дисплея [DerKyberTakt/ocypus-a62-linux](https://github.com/DerKyberTakt/ocypus-a62-linux)
+(один файл на Python, версия закреплена по контрольной сумме) и службу `ocypus-a62` с автозапуском.
+Датчик выбирается сам: `k10temp` у AMD, `coretemp` у Intel. Дисплей двузначный: от 99 °C показывает 99.
+Кабель кулера подключается к разъёму USB 2.0 на материнской плате.
+
+[Проект для A40](https://github.com/moyunkz/ocypus-a40-digital-linux) для A62 не подходит: USB-код тот же,
+но формат команды другой.
+
+```bash
+COOLER_METHOD=output ./fedora-rtx5080-setup.sh 27   # если дисплей не загорается
+COOLER_UNIT=f ./fedora-rtx5080-setup.sh 27          # градусы Фаренгейта
+sudo systemctl disable --now ocypus-a62             # выключить
+```
 
 ## Настройки
 
